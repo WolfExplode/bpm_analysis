@@ -21,9 +21,10 @@ HELP = """\
 <tr><td><b>Space</b></td><td>play / pause</td></tr>
 <tr><td><b>T</b></td><td>toggle original / filtered audio</td></tr>
 <tr><td><b>Click</b></td><td>move playhead (on the Annotation row: select span)</td></tr>
+<tr><td><b>Left-drag on a plot</b></td><td>scrub the playhead</td></tr>
 <tr><td><b>Hold right mouse on BPM plot</b></td><td>show the cursor's BPM value beside the mouse</td></tr>
 <tr><td><b>Shift+drag / Shift+click</b></td><td>set loop region / clear it</td></tr>
-<tr><td><b>Drag, wheel</b></td><td>pan, zoom (time only)</td></tr>
+<tr><td><b>Middle-drag, wheel</b></td><td>pan, zoom (time only)</td></tr>
 <tr><td><b>Wheel / drag on a y-axis, Ctrl+wheel</b></td><td>scale / slide that lane's y-axis (double-click the axis to auto-range again); remembered per recording</td></tr>
 <tr><td><b>G</b></td><td>spectrogram lane on/off (only computed while on)</td></tr>
 <tr><td><b>Legend entries</b></td><td>click: show / hide that trace; hover: fade the lane's other traces</td></tr>

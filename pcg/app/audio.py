@@ -190,6 +190,9 @@ class Player:
             return
         import sounddevice as sd
 
+        self.stop()  # release a stream that reached the end of the recording
+        if self.position >= self.duration:
+            self.seek(0)
         self._stream = sd.OutputStream(samplerate=self.sample_rate, channels=1, dtype="float32",
                                        callback=self._callback, blocksize=1024)
         self._stream.start()

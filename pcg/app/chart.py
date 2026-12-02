@@ -1,11 +1,11 @@
 """The BPM chart export: the BPM curve over the recording's waveform, as a PNG.
 
-The BPM axis is fixed at 0–230 and the image size is fixed, so charts of different recordings line
-up and compare at a glance. The waveform has no scale of its own: it is fitted to the bottom of the
-chart (its ordinary peaks fill WAVE_SHARE of the height; rare spikes are clipped).
+The BPM axis defaults to 0–230 and can be set for each export. The waveform is fitted to the
+bottom of the chart (its ordinary peaks fill WAVE_SHARE of the height; rare spikes are clipped).
 """
 from __future__ import annotations
 
+from math import ceil, floor, isfinite, log10
 from typing import Optional, Tuple
 
 import numpy as np
@@ -17,8 +17,7 @@ from pcg.engine.config import param
 from . import theme
 from .theme import qcolor
 
-BPM_MAX = 230.0
-BPM_STEP = 50.0
+DEFAULT_BPM_RANGE = (0.0, 230.0)
 SIZE = (1920, 660)
 WAVE_SHARE = 0.25          # of the plot height, for the waveform's ordinary peaks
 MARGINS = (20, 26, 62, 34)  # left, top, right (BPM labels), bottom (time labels)
@@ -65,10 +64,25 @@ def annotation_bpm_curve(spans, params):
     return t, an.smooth_series(t, instant, max(0.05, window / 3.0))
 
 
+def _bpm_ticks(lower: float, upper: float) -> list[float]:
+    if (lower, upper) == DEFAULT_BPM_RANGE:
+        return [0, 50, 100, 150, 200]
+    target = max((upper - lower) / 5, 0.01)
+    scale = 10.0 ** floor(log10(target))
+    step = next(m * scale for m in (1, 2, 5, 10) if m * scale >= target)
+    # Leave room for the exact limits when a grid tick lands close to either edge.
+    gap = step / 3
+    first, last = ceil((lower + gap) / step), floor((upper - gap) / step)
+    return [lower, *(i * step for i in range(first, last + 1)), upper]
+
+
 def render_bpm_chart(bpm_t, bpm, env_t0: float, env_dt: float, env_y, t0: float, t1: float,
-                     size: Tuple[int, int] = SIZE) -> QtGui.QImage:
+                     size: Tuple[int, int] = SIZE, *, bpm_range: Tuple[float, float] = DEFAULT_BPM_RANGE) -> QtGui.QImage:
     """The chart for [t0, t1] (seconds): *bpm* over *bpm_t*, and the uniformly sampled envelope.
     Min and max are labelled from the curve as drawn."""
+    bpm_min, bpm_max = bpm_range
+    if not (isfinite(bpm_min) and isfinite(bpm_max) and 0 <= bpm_min < bpm_max):
+        raise ValueError("BPM axis limits must be finite and satisfy 0 <= minimum < maximum.")
     _ensure_app()
     w, h = size
     left, top, right, bottom = MARGINS
@@ -82,7 +96,7 @@ def render_bpm_chart(bpm_t, bpm, env_t0: float, env_dt: float, env_y, t0: float,
         return plot.left() + (np.asarray(t) - t0) / span * plot.width()
 
     def y_of(b):
-        return plot.bottom() - np.asarray(b) / BPM_MAX * plot.height()
+        return plot.bottom() - (np.asarray(b) - bpm_min) / (bpm_max - bpm_min) * plot.height()
 
     img = QtGui.QImage(w, h, QtGui.QImage.Format.Format_ARGB32)
     img.fill(qcolor(theme.SURFACE_0))
@@ -95,14 +109,12 @@ def render_bpm_chart(bpm_t, bpm, env_t0: float, env_dt: float, env_y, t0: float,
 
     # Grid and axes: BPM on the right, time along the bottom.
     p.setPen(QtGui.QPen(qcolor(theme.LINE), 1))
-    b = 0.0
-    while b <= BPM_MAX:
+    for b in _bpm_ticks(bpm_min, bpm_max):
         y = float(y_of(b))
         p.drawLine(QtCore.QPointF(plot.left(), y), QtCore.QPointF(plot.right(), y))
         p.setPen(qcolor(theme.TEXT_3))
-        p.drawText(QtCore.QPointF(plot.right() + 8, y + fm.ascent() / 2 - 1), f"{b:.0f}")
+        p.drawText(QtCore.QPointF(plot.right() + 8, y + fm.ascent() / 2 - 1), f"{b:.2f}".rstrip("0").rstrip("."))
         p.setPen(QtGui.QPen(qcolor(theme.LINE), 1))
-        b += BPM_STEP
     p.setPen(qcolor(theme.TEXT_3))
     p.drawText(QtCore.QPointF(plot.right() + 8, plot.top() - 9), "BPM")
     step = next((s for s in _TIME_STEPS if span / s <= 12), _TIME_STEPS[-1])
@@ -160,7 +172,8 @@ def render_bpm_chart(bpm_t, bpm, env_t0: float, env_dt: float, env_y, t0: float,
         i_max, i_min = idx[np.argmax(bpm[idx])], idx[np.argmin(bpm[idx])]
         for i, text, color, prefer_up in ((i_max, f"Max: {bpm[i_max]:.1f} BPM", theme.TONES["danger"][0], True),
                                           (i_min, f"Min: {bpm[i_min]:.1f} BPM", theme.TONES["success"][0], False)):
-            _label_point(p, fm, plot, QtCore.QPointF(float(x_of(bpm_t[i])), float(y_of(min(bpm[i], BPM_MAX)))),
+            edge_bpm = min(max(bpm[i], bpm_min), bpm_max)
+            _label_point(p, fm, plot, QtCore.QPointF(float(x_of(bpm_t[i])), float(y_of(edge_bpm))),
                          text, color, prefer_up)
     p.end()
     return img

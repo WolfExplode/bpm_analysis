@@ -80,6 +80,7 @@ so a later endpoint cannot bridge renewed exertion just because BPM has fallen a
 |---|---|
 | Space / T | play-pause / toggle original vs filtered audio |
 | Click · Shift+drag · Shift+click | move playhead · loop region · clear it |
+| Left-drag on a plot / Middle-drag | scrub the playhead / pan the timeline |
 | 1 / 2 | place S1 / S2 at the playhead |
 | X or Del / F | delete / relabel S1↔S2 |
 | N + drag, drag a noisy edge | paint / resize a Noisy span |

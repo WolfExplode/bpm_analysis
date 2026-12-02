@@ -11,13 +11,14 @@ from typing import Dict, Optional, Tuple
 from PySide6 import QtCore, QtWidgets
 
 from . import theme
+from .chart import DEFAULT_BPM_RANGE
 from .state import Settings, downloads_dir
 from .widgets import FormatCard, Segmented
 
 # format key -> (label, description, extension, file-name suffix)
 FORMATS: Dict[str, Tuple[str, str, str, str]] = {
     "csv": ("BPM CSV", "Time and BPM rows", ".csv", "_bpm"),
-    "chart": ("BPM/time graph", "BPM over the waveform, 0–230", ".png", "_chart"),
+    "chart": ("BPM/time graph", "BPM over the waveform", ".png", "_chart"),
     "context": ("Window text", "The visible window, for an LLM", ".txt", "_window"),
 }
 RANGES = (("whole", "Whole recording"), ("visible", "Visible window"), ("region", "Loop region"))
@@ -49,6 +50,18 @@ class ExportDialog(QtWidgets.QDialog):
         self.source = Segmented(SOURCES)
         self.range = Segmented(RANGES)
         self.time = Segmented(TIME_FORMATS)
+        self.bpm_min = QtWidgets.QDoubleSpinBox()
+        self.bpm_max = QtWidgets.QDoubleSpinBox()
+        axis = QtWidgets.QWidget()
+        axis_layout = QtWidgets.QHBoxLayout(axis)
+        axis_layout.setContentsMargins(0, 0, 0, 0)
+        axis_layout.setSpacing(8)
+        for label, field in (("Min", self.bpm_min), ("Max", self.bpm_max)):
+            field.setRange(0, 9999.99)
+            field.setAccessibleName(f"{label} BPM")
+            axis_layout.addWidget(QtWidgets.QLabel(label, buddy=field))
+            axis_layout.addWidget(field)
+        axis_layout.addStretch()
         self.options = QtWidgets.QFormLayout()
         self.options.setHorizontalSpacing(14)
         self.options.setVerticalSpacing(8)
@@ -57,6 +70,7 @@ class ExportDialog(QtWidgets.QDialog):
             "source": self._row("Source", self.source),
             "range": self._row("Range", self.range),
             "time": self._row("Time column", self.time),
+            "bpm_axis": self._row("Y-axis (BPM)", axis),
         }
 
         self.folder = QtWidgets.QComboBox(editable=True)
@@ -155,6 +169,9 @@ class ExportDialog(QtWidgets.QDialog):
         self.source.set_value(o.get("source", "annotation" if self.has_annotation else "analysis"))
         self.range.set_value(o.get("range", "whole"))
         self.time.set_value(o.get("time_format", "seconds"))
+        bpm_min, bpm_max = o.get("bpm_range", DEFAULT_BPM_RANGE)
+        self.bpm_min.setValue(bpm_min)
+        self.bpm_max.setValue(bpm_max)
         self.open_after_box.setChecked(bool(saved.get("open_after", False)))
         recent = [f for f in saved.get("recent", []) if Path(f).is_dir()]
         folder = saved.get("folder")
@@ -169,6 +186,7 @@ class ExportDialog(QtWidgets.QDialog):
         self._set_row("source", fmt in ("csv", "chart"))
         self._set_row("range", fmt in ("csv", "chart", "context"))
         self._set_row("time", fmt == "csv")
+        self._set_row("bpm_axis", fmt == "chart")
         # Offer only what exists: a loop region, an open Annotation; "whole" is for the BPM exports only.
         self.range.set_enabled("region", self.has_region, "Shift+drag a loop region first")
         self.range.set_enabled("whole", fmt in ("csv", "chart"), "Only the BPM exports can cover the whole recording")
@@ -205,6 +223,14 @@ class ExportDialog(QtWidgets.QDialog):
         return folder / name
 
     def _export(self) -> None:
+        bpm_range = self._saved.get("opts", {}).get("bpm_range", DEFAULT_BPM_RANGE)
+        if self.fmt == "chart":
+            bpm_range = (self.bpm_min.value(), self.bpm_max.value())
+            if bpm_range[0] >= bpm_range[1]:
+                QtWidgets.QMessageBox.warning(self, "Invalid BPM range", "Max BPM must be greater than Min BPM.")
+                self.bpm_max.setFocus()
+                self.bpm_max.selectAll()
+                return
         path = self._target()
         if path is None:
             return
@@ -218,6 +244,7 @@ class ExportDialog(QtWidgets.QDialog):
             "range": self.range.value(),
             "time_format": self.time.value(),
             "source": self.source.value(),
+            "bpm_range": bpm_range,
         }
         folder = str(path.parent)
         recent = [folder] + [f for f in self._saved.get("recent", []) if f != folder]

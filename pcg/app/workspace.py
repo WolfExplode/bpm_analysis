@@ -23,7 +23,7 @@ from pcg.engine.traces import KIND_LINE, KIND_POINTS, KIND_SPANS, ROLE_ENVELOPE,
 
 from . import theme
 from .audio import SOURCE_FILTERED, Player, load_playback_audio, original_audio_envelope, spectrogram
-from .chart import annotation_bpm_curve, render_bpm_chart
+from .chart import DEFAULT_BPM_RANGE, annotation_bpm_curve, render_bpm_chart
 from .export_dialog import ExportDialog
 from .gain_editor import GainEditor
 from .recovery_editor import RecoveryEditor
@@ -31,6 +31,7 @@ from .recording_panel import RecordingPanel
 from .items import BandsItem, EnvelopeItem, SpanRow, SpanRowsItem, TimeAxis, palette_row
 from .state import AnalyzeWorker, AnnotationDoc, Settings, downloads_dir, reveal_in_folder
 from .theme import TraceMeta, qcolor
+from .video_window import VideoWindow
 from .widgets import LEGEND_WIDTH, KeyButton, LaneLegend, LegendEntry, StageChip
 
 STATES_DEFAULT_HEIGHT = 130  # px, until the user drags a handle; the other lanes share the rest
@@ -107,7 +108,7 @@ def _whole_data_bounds(item: pg.PlotDataItem):
 
 
 class LaneViewBox(pg.ViewBox):
-    """X-only pan/zoom, plus the workspace's drag gestures (shift = region, N = noisy, noisy edges).
+    """Time scrubbing, pan/zoom, and drag gestures for loops and edits.
 
     The wheel zooms time over the plot; over the y-axis (or with Ctrl) it scales the y-axis around
     the cursor. Double-clicking the y-axis returns to auto-range.
@@ -164,7 +165,10 @@ class LaneViewBox(pg.ViewBox):
                 self._drag_mode, self._drag_ref = "region_resize", (side, fixed, x0 - edge)
             else:
                 edge = self.ws.noisy_edge_at(self, x0, y0) if self.lane == "states" else None
-                self._drag_mode, self._drag_ref = ("resize", edge) if edge else (None, None)
+                if edge:
+                    self._drag_mode, self._drag_ref = "resize", edge
+                else:
+                    self._drag_mode, self._drag_ref = ("scrub" if axis is None else None), None
         if self._drag_mode is None:
             return super().mouseDragEvent(ev, axis)
         ev.accept()
@@ -184,6 +188,8 @@ class LaneViewBox(pg.ViewBox):
             span, side = self._drag_ref
             a, b = (x, span.end) if side == "start" else (span.start, x)
             self.ws.preview_noisy((a, b), final=ev.isFinish(), replacing=span)
+        elif self._drag_mode == "scrub":
+            self.ws.seek(x)
         if ev.isFinish():
             self._drag_mode = None
 
@@ -391,12 +397,15 @@ class Workspace(QtWidgets.QWidget):
             self._add_stage_chip(stage, chips)
         self._chip_row = chips
         chips.addStretch(1)
+        self.video_btn = QtWidgets.QPushButton("Video", checkable=True)
+        self.video_btn.clicked.connect(self._toggle_video)
         self.issues_btn = QtWidgets.QPushButton("Issues", checkable=True)
         self.summary_btn = QtWidgets.QPushButton("Summary", checkable=True)
         self.recording_btn = QtWidgets.QPushButton("Recording", checkable=True)
         self.issues_btn.clicked.connect(lambda on: self._show_side("issues" if on else ""))
         self.summary_btn.clicked.connect(lambda on: self._show_side("summary" if on else ""))
         self.recording_btn.clicked.connect(lambda on: self._show_side("recording" if on else ""))
+        chips.addWidget(self.video_btn)
         chips.addWidget(self.issues_btn)
         chips.addWidget(self.summary_btn)
         chips.addWidget(self.recording_btn)
@@ -484,6 +493,8 @@ class Workspace(QtWidgets.QWidget):
         self.side_stack.addWidget(self.summary_text)
         self.recording_panel = RecordingPanel(self)
         self.side_stack.addWidget(self.recording_panel)
+        self.video_window = VideoWindow(self.player, self)
+        self.video_window.finished.connect(self._video_closed)
 
         split = QtWidgets.QSplitter()
         split.setHandleWidth(1)
@@ -524,14 +535,28 @@ class Workspace(QtWidgets.QWidget):
             row.insertWidget(index, chip)
 
     def _show_side(self, which: str) -> None:
-        """Open the side panel on Issues, Summary or Recording, or close it ("")."""
+        """Select a side panel, or close it with an empty selection."""
+        panels = {"issues": 0, "summary": 1, "recording": 2}
+        if which not in panels:
+            which = ""
         self.side.setVisible(bool(which))
         if which:
-            self.side_stack.setCurrentIndex({"issues": 0, "summary": 1, "recording": 2}.get(which, 1))
+            self.side_stack.setCurrentIndex(panels[which])
         self.issues_btn.setChecked(which == "issues")
         self.summary_btn.setChecked(which == "summary")
         self.recording_btn.setChecked(which == "recording")
         self.settings.set_json("side_panel", which)
+
+    def _toggle_video(self, on: bool) -> None:
+        if on:
+            self.video_window.set_recording(self.path)
+            self.video_window.show()
+        else:
+            self.video_window.close()
+
+    def _video_closed(self) -> None:
+        self.video_btn.setChecked(False)
+        self.video_window.set_recording(None)
 
     def _make_lane(self, name: str) -> None:
         vb = LaneViewBox(self, name)
@@ -825,6 +850,8 @@ class Workspace(QtWidgets.QWidget):
         self._range_target = None
         self.range_worker.cancel()
         self.path = str(Path(path).resolve())
+        if self.video_btn.isChecked():
+            self.video_window.set_recording(self.path)
         self.fingerprint = self.library.fingerprints.get(self.path)
         self.analysis = None
         self.recovery_editor.load_recording()
@@ -1443,6 +1470,8 @@ class Workspace(QtWidgets.QWidget):
         self.lanes["states"].plot.setXRange(c - w / 2, c + w / 2, padding=0)
 
     def _tick(self) -> None:
+        if self.video_btn.isChecked():
+            self.video_window.sync()
         if not self.player.loaded:
             return
         t = self.player.position
@@ -1541,11 +1570,14 @@ class Workspace(QtWidgets.QWidget):
     def click(self, lane: str, x: float, y: float) -> None:
         self.gain_editor.select(None)
         self.recovery_editor.select(None)
-        self.player.seek(x)
-        self._tick()
+        self.seek(x)
         if lane == "states" and self.doc is not None and ROW_ANN[0] <= y <= ROW_ANN[1]:
             self.selected = an.span_at(self.doc.spans, x)
             self._draw_annotation()
+
+    def seek(self, x: float) -> None:
+        self.player.seek(x)
+        self._tick()
 
     def delete_selection(self) -> None:
         if not self.delete_point():
@@ -2142,7 +2174,8 @@ class Workspace(QtWidgets.QWidget):
                     raise OSError("This Analysis has no envelope to draw the waveform from.")
                 if header == "bpm_annotation":
                     t, bpm = annotation_bpm_curve(self.doc.spans, a.params)
-                img = render_bpm_chart(t, bpm, env.t0, env.dt, env.y, max(t0, 0.0), min(t1, a.duration_sec))
+                img = render_bpm_chart(t, bpm, env.t0, env.dt, env.y, max(t0, 0.0), min(t1, a.duration_sec),
+                                       bpm_range=opts.get("bpm_range", DEFAULT_BPM_RANGE))
                 if not img.save(str(path)):
                     raise OSError("Could not write the image.")
                 return
@@ -2154,6 +2187,7 @@ class Workspace(QtWidgets.QWidget):
                 annotation=self.doc.ann if self.doc else None, disagreements=self.disagreements), encoding="utf-8")
 
     def shutdown(self) -> None:
+        self.video_window.close()
         self.player.stop()
         self.worker.cancel()
         self._range_target = None
