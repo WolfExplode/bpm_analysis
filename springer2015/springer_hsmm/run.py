@@ -57,6 +57,7 @@ def run_springer_segmentation_algorithm(
     options: dict | None = None,
     *,
     heart_rate_curve: Optional[Union[tuple[np.ndarray, np.ndarray], object]] = None,
+    systolic_time_override: Optional[float] = None,
     return_debug: bool = False,
     return_viz_data: bool = False,
 ):
@@ -68,6 +69,9 @@ def run_springer_segmentation_algorithm(
         If provided, time-varying BPM for the duration model. Either a pd.Series with index=time_sec
         and values=BPM, or a tuple (times_sec, bpm_values). Interpolated at 50 Hz frame times.
         If None, a single global HR from Schmidt autocorrelation is used.
+    systolic_time_override : optional
+        Systolic interval in seconds for the duration model, replacing the Schmidt
+        autocorrelation estimate (which is still computed and reported in debug_info).
 
     Returns
     -------
@@ -112,6 +116,9 @@ def run_springer_segmentation_algorithm(
         "Springer step 'get_heart_rate_schmidt' finished in %.3f s (HR=%.1f BPM)",
         time.perf_counter() - t0, heart_rate,
     )
+    schmidt_heart_rate, schmidt_systolic_time = heart_rate, systolic_time_interval
+    if systolic_time_override is not None:
+        systolic_time_interval = float(systolic_time_override)
 
     T = PCG_Features.shape[0]
     if heart_rate_curve is not None:
@@ -166,6 +173,8 @@ def run_springer_segmentation_algorithm(
     debug_info = {
         "heart_rate": heart_rate,
         "systolic_time_interval": systolic_time_interval,
+        "schmidt_heart_rate": schmidt_heart_rate,
+        "schmidt_systolic_time_interval": schmidt_systolic_time,
         "features_shape": PCG_Features.shape,
         "qt_state_counts": qt_counts,
         "assigned_states_state_counts": assigned_counts,
