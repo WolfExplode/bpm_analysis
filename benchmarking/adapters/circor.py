@@ -52,7 +52,6 @@ from bench_scoring import (  # noqa: E402
     s1_centers,
     s2_centers,
     score_file,
-    span_center,
 )
 from pcg.engine.config import DEFAULT_PARAMS  # noqa: E402
 from pcg.engine import run_analysis  # noqa: E402

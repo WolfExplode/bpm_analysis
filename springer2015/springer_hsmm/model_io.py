@@ -35,13 +35,12 @@ def load_springer_model(path: str) -> dict[str, Any]:
     Load .npz and return dict with B_matrix (list of 4 arrays), pi_vector,
     total_obs_distribution (mean, cov). Trims zero-padding from B_matrix rows.
     """
-    data = np.load(path, allow_pickle=False)
-    B_stack = data["B_matrix"]
-    n_features_plus_one = B_stack.shape[1]
-    B_matrix = [B_stack[i] for i in range(B_stack.shape[0])]
-    pi_vector = data["pi_vector"]
-    total_obs_mean = data["total_obs_mean"]
-    total_obs_cov = data["total_obs_cov"]
+    with np.load(path, allow_pickle=False) as data:
+        B_stack = data["B_matrix"]
+        B_matrix = [B_stack[i] for i in range(B_stack.shape[0])]
+        pi_vector = data["pi_vector"]
+        total_obs_mean = data["total_obs_mean"]
+        total_obs_cov = data["total_obs_cov"]
     if total_obs_cov.ndim == 0:
         total_obs_cov = np.array([[total_obs_cov]])
     return {

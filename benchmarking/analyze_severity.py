@@ -22,7 +22,13 @@ Severity tiers:
 
 Weights: tier0=0.1, tier1=0.3, tier2=0.6, tier3=1.0
 """
-import json, sys, os
+import json
+import os
+import sys
+from collections import Counter, defaultdict
+
+import numpy as np
+
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[attr-defined]
 with open('benchmark_result.json') as f:
     data = json.load(f)
@@ -138,7 +144,6 @@ for tier in range(4):
 # ------------------------------------------------------------------
 # By category
 # ------------------------------------------------------------------
-from collections import Counter, defaultdict
 print("\n=== BY CATEGORY ===")
 cats = Counter(e['category'] for e in all_errors)
 cat_weight = defaultdict(float)
@@ -182,7 +187,6 @@ print(f"\n=== TIER-3 EXTRAS ({len(severe_extras)}) — breakdown by manual conte
 near_s1_dist = [nearest_s1_dist_ms(e) for e in severe_extras]
 bpms = [e.get('bpm_at_time', 0) for e in severe_extras]
 snrs = [e.get('snr') or 0 for e in severe_extras]
-import numpy as np
 print(f"  dist to nearest S1: mean={np.mean(near_s1_dist):.0f}ms  "
       f"median={np.median(near_s1_dist):.0f}ms  max={max(near_s1_dist):.0f}ms")
 print(f"  BPM: mean={np.mean(bpms):.0f}  min={min(bpms):.0f}  max={max(bpms):.0f}")

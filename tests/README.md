@@ -8,7 +8,7 @@ Run:
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest tests/ -q
+python -m pytest
 ```
 
 ## Coverage

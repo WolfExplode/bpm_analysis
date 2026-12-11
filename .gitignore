@@ -1,5 +1,6 @@
 # Virtual environments
-venv
+venv/
+.venv/
 
 # Outputs
 outputs
@@ -31,12 +32,14 @@ build/
 
 # Test caches
 .pytest_cache/
+.ruff_cache/
 
 # Binary packages
 *.exe
 *.pkg
 
-# Other Files
+# Local settings and generated reports
+/imgui.ini
 ui_settings.json
 BPM_Analyzer_ui_settings.json
 benchmark_result.json
@@ -50,6 +53,7 @@ debug_helpers/*_report.json
 debug_helpers/inv_off.json
 
 Archived
+/docs/archive/*.html
 # Analysis library (pcg.analysis.Library)
 library/
 debug_helpers/*_report.csv

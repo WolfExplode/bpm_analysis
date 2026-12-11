@@ -30,7 +30,7 @@ from springer_hsmm.model_io import load_springer_model           # noqa: E402
 from springer_hsmm.options import default_springer_hsmm_options  # noqa: E402
 from springer_hsmm.run import run_springer_segmentation_algorithm  # noqa: E402
 from bench_scoring import (                                       # noqa: E402
-    DEFAULT_TOLERANCES_SEC, derive_metrics,
+    derive_metrics,
     filter_to_windows, s1_centers, s2_centers, score_file,
 )
 
@@ -242,7 +242,7 @@ def main():
 
     print(f"\n{'='*65}")
     print("RISK FACTORS (ratio = share in hard-fails / share overall)")
-    print(f"Only showing ratio > 1.4x\n")
+    print("Only showing ratio > 1.4x\n")
 
     for mname in model_names:
         sub = df[["patient_id", "position", mname] + [c for _, c in META_COLS if c in df.columns]].copy()

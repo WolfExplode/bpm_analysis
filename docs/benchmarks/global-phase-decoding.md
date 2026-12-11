@@ -8,13 +8,13 @@ reasoning) and raises the CirCor benchmark, without regressing the native corpus
 
 ## Research
 
-- [Documentation/springer2015.md](../Documentation/springer2015.md) — modified-Springer
+- [Springer algorithm notes](../algorithms/springer2015.md) — modified-Springer
   HSMM: global HR + time-varying Gaussian **duration model**, LR emissions,
   duration-dependent Viterbi over the whole sequence. The holistic decoder lineage.
 - [Sepehri, pediatric ECG-free segmentation](https://www.sciencedirect.com/science/article/abs/pii/S0169260709002909):
   *"respiration affects diastolic duration far more than systolic"* — the
   variance asymmetry that, in principle, orients S1/S2.
-- The standing decoder ([correction.py](../correction.py) `_phase_subset_dp`) is
+- The standing decoder ([correction.py](../../pcg/engine/correction.py) `_phase_subset_dp`) is
   already a whole-sequence DP; it is **gated below 125 bpm** because above that
   systole ≈ diastole and timing can no longer orient S1 vs S2. That gate (added to
   protect the native exercise corpus) is what caps CirCor — 60% of residual false
@@ -58,9 +58,9 @@ This is "more holistic" in the intended sense: the decoder's confidence in its o
 whole-sequence fit decides whether its global correction is trustworthy, instead
 of a blunt heart-rate cutoff.
 
-Code: [correction.py](../correction.py) `_phase_subset_dp` (returns mean fit cost),
+Code: [correction.py](../../pcg/engine/correction.py) `_phase_subset_dp` (returns mean fit cost),
 `_pass3_interval_phase_relabel` (confidence gate). Params in
-[config.py](../config.py): `pass3_phase_confidence_gate`,
+[config.py](../../pcg/engine/config.py): `pass3_phase_confidence_gate`,
 `pass3_phase_confidence_max_cost`. Native-safety verified by threshold sweep:
 errors stay 431–432 for thr ≤ 0.08, climb to 500+ above it.
 

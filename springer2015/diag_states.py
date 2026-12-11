@@ -15,14 +15,16 @@ NPZ = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cristhian_potes_
 ROOT = r"G:\HB other\PCG Datasets\the-circor-digiscope-phonocardiogram-dataset-1.0.3\training_data"
 
 if not os.path.exists(NPZ):
-    print(f"Missing {NPZ}"); sys.exit(1)
+    print(f"Missing {NPZ}")
+    sys.exit(1)
 
 model = load_springer_model(NPZ)
 opts = default_springer_hsmm_options()
 
 wavs = sorted(glob.glob(os.path.join(ROOT, "*.wav")))[:5]
 if not wavs:
-    print(f"No WAVs under {ROOT}"); sys.exit(0)
+    print(f"No WAVs under {ROOT}")
+    sys.exit(0)
 
 NAMES = {1: "S1", 2: "sys", 3: "S2", 4: "dia"}
 

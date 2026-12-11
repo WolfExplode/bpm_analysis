@@ -1,13 +1,5 @@
 """Unit tests for springer2015/springer_hsmm modules."""
-import os
-import sys
-
 import numpy as np
-import pytest
-
-_HERE = os.path.dirname(os.path.abspath(__file__))
-if _HERE not in sys.path:
-    sys.path.insert(0, _HERE)
 
 from springer_hsmm.signal import (
     butterworth_high_pass_filter,

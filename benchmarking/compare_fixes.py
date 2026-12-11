@@ -10,7 +10,9 @@ When a file exists in only one snapshot it is reported separately — new or
 removed labeled files do NOT pollute the per-file delta table or the totals.
 Only files present in BOTH snapshots are compared.
 """
-import json, sys, os
+import json
+import sys
+import os
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[attr-defined]
 
 

@@ -8,8 +8,8 @@
 
 Goal: push CirCor S1 segmentation **F1 ≥ 90%** (Springer HSMM ≈ 97.4% Se).
 Metric: per-beat Se/PPV/F1 @60 ms (literature standard). See
-[bench_scoring.py](bench_scoring.py), [adapters/circor.py](adapters/circor.py),
-[ADR 0003](../docs/adr/0003-per-database-benchmark-adapters.md).
+[bench_scoring.py](../../benchmarking/bench_scoring.py), [adapters/circor.py](../../benchmarking/adapters/circor.py),
+[ADR 0003](../adr/0003-per-database-benchmark-adapters.md).
 
 Rule: optimize the **algorithm**, never the benchmark. No peeking at ground
 truth at inference time.
@@ -41,14 +41,14 @@ stability is the dominant lever: TP+flip / manual ⇒ Se ≈ 90.8% ceiling.
 
 CirCor caveat: clean resting pediatric clinical PCG (stationary rate) — Springer's
 home turf, the opposite of this tool's design corpus
-([ADR 0002](../docs/adr/0002-pcg-database-characteristics.md)). So this benchmark
+([ADR 0002](../adr/0002-pcg-database-characteristics.md)). So this benchmark
 stresses label-stability, not BPM tracking.
 
 ---
 
 ## Investigation 1 — is the flip mass a global per-recording inversion? ✅
 
-Tool: [circor_phase_audit.py](circor_phase_audit.py). For each file, score normally
+Tool: [circor_phase_audit.py](../../benchmarking/circor_phase_audit.py). For each file, score normally
 vs with S1↔S2 swapped; an oracle picks the better orientation per file.
 
 | Orientation | Se | PPV | F1 |
@@ -72,8 +72,8 @@ genuinely falls below systole and timing can't disambiguate.
 
 ## Change 1 — global phase-correction pass (shipped)
 
-[correction.py](../correction.py) `_pass3_global_phase_correction`, wired at the
-end of `run_pass3_correction`; params in [config.py](../config.py)
+[correction.py](../../pcg/engine/correction.py) `_pass3_global_phase_correction`, wired at the
+end of `run_pass3_correction`; params in [config.py](../../pcg/engine/config.py)
 (`pass3_global_phase_correct`, `pass3_global_phase_bpm_ceiling`,
 `pass3_global_phase_margin`). Pure name-swap S1↔S2 + systole↔diastole on the
 final timeline; only fires below the BPM ceiling (protects the native
@@ -93,7 +93,7 @@ margin 1.0, ceiling 125. **Official CirCor F1 = 74.2%** @60ms (76.0% @100ms),
 Se 75.7 / PPV 72.7. Native 38-file benchmark regression check (phase OFF vs ON):
 515→499 errors — **no regression, slightly better**. Default-on is safe.
 
-## Investigation 2 — what are the false positives? ([circor_fp_audit.py](circor_fp_audit.py))
+## Investigation 2 — what are the false positives? ([circor_fp_audit.py](../../benchmarking/circor_fp_audit.py))
 
 Of 14,379 false-positive S1s, by the manual state they land in:
 - **S2 : 9346 (65.0%)** — partial within-recording S1/S2 swap (not global)
@@ -117,7 +117,7 @@ within-recording phase ⇒ Se ≈ 92%, PPV ≈ 89%, **F1 ≈ 90%** — the lever
 
 ## Change 2 — subset-DP phase decoder (shipped, replaces the per-beat relabel)
 
-[correction.py](../correction.py) `_phase_subset_dp` + `_pass3_interval_phase_relabel`;
+[correction.py](../../pcg/engine/correction.py) `_phase_subset_dp` + `_pass3_interval_phase_relabel`;
 param `pass3_phase_skip_penalty=0.4`. Picks the lowest-cost alternating S1/S2
 chain through the detected sounds (S1→S2≈systole, S2→S1≈diastole, same-state≈a
 skipped beat); off-chain sounds are spurious and dropped. Gated by the BPM ceiling.
@@ -138,7 +138,7 @@ net clearly positive. Default-on safe.
 
 Two shipped, native-safe changes (global phase swap + subset-DP decoder) closed
 **16.2 points**. All scratch probes removed; permanent tools kept
-([circor_phase_audit.py](circor_phase_audit.py), [circor_fp_audit.py](circor_fp_audit.py)).
+([circor_phase_audit.py](../../benchmarking/circor_phase_audit.py), [circor_fp_audit.py](../../benchmarking/circor_fp_audit.py)).
 
 ## The wall before 90% — timing vs acoustics
 
@@ -156,7 +156,7 @@ discrimination** (amplitude/spectral), not timing:
 
 This is classifier-layer work tuned for pediatric clinical PCG, with real
 regression risk to the native consumer corpus the tool is built for
-([ADR 0002](../docs/adr/0002-pcg-database-characteristics.md)). Scope decision
+([ADR 0002](../adr/0002-pcg-database-characteristics.md)). Scope decision
 required before proceeding. **Decision: locked at 80.1%; 90% path declined.**
 
 ---
@@ -164,10 +164,10 @@ required before proceeding. **Decision: locked at 80.1%; 90% path declined.**
 ## Appendix — full change inventory
 
 ### Algorithm (ship-affecting, default-on)
-- [config.py](../config.py): `pass3_global_phase_correct` (True),
+- [config.py](../../pcg/engine/config.py): `pass3_global_phase_correct` (True),
   `pass3_global_phase_bpm_ceiling` (125), `pass3_global_phase_margin` (1.0),
   `pass3_interval_phase_relabel` (True), `pass3_phase_skip_penalty` (0.4).
-- [correction.py](../correction.py): `_pass3_global_phase_correction`,
+- [correction.py](../../pcg/engine/correction.py): `_pass3_global_phase_correction`,
   `_phase_subset_dp`, `_pass3_interval_phase_relabel`; two call sites wired into
   `run_pass3_correction` (after timeline finalize, before publish), plus a
   measured systole/diastole curve swap to stay consistent after a global flip.
@@ -175,20 +175,20 @@ required before proceeding. **Decision: locked at 80.1%; 90% path declined.**
   native benchmark verified non-regressing (improved, 2.9%→2.5%).
 
 ### Benchmark infrastructure (no effect on tool output)
-- [bench_scoring.py](bench_scoring.py): shared per-beat Se/PPV/F1 scorer.
-- [adapters/circor.py](adapters/circor.py): CirCor adapter. Parallelised with
+- [bench_scoring.py](../../benchmarking/bench_scoring.py): shared per-beat Se/PPV/F1 scorer.
+- [adapters/circor.py](../../benchmarking/adapters/circor.py): CirCor adapter. Parallelised with
   `multiprocessing.Pool` + `--jobs` (default CPU−1); BLAS/FFT pinned to 1
   thread/process to avoid oversubscription (full run ~31 s vs minutes serial).
   `BENCH_PARAM_OVERRIDES` env hook so param sweeps reach spawned workers.
   **Windows note:** parallel runs must live in importable modules, never inline
   `python - <<EOF` heredocs — spawn re-imports the module to find the worker, and
   a heredoc has none, so the pool deadlocks.
-- Tools: [circor_phase_audit.py](circor_phase_audit.py) (normal-vs-swapped phase,
-  oracle ceiling, unsupervised rule), [circor_fp_audit.py](circor_fp_audit.py)
+- Tools: [circor_phase_audit.py](../../benchmarking/circor_phase_audit.py) (normal-vs-swapped phase,
+  oracle ceiling, unsupervised rule), [circor_fp_audit.py](../../benchmarking/circor_fp_audit.py)
   (false-positive S1 by manual state).
 
 ### Observed, not changed
-- [analysis_data_schema.py:110](../analysis_data_schema.py) docstring is stale:
+- [analysis_data_schema.py:110](../../pcg/engine/analysis_data_schema.py) docstring is stale:
   claims `pass3_state_boundaries` = `(state_name, start_sec, end_sec, meta)`; real
   format is `(start_sample, end_sample, state_name, meta)` (see
   `run_pass3_correction` append sites). Left as-is; flag for a future doc fix.

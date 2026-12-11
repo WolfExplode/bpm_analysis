@@ -512,18 +512,22 @@ def main() -> None:
     if args.files:
         recs = _wavs_to_recs(args.files)
         if not recs:
-            print("No valid WAV+TSV pairs in --files.", file=sys.stderr); sys.exit(1)
+            print("No valid WAV+TSV pairs in --files.", file=sys.stderr)
+            sys.exit(1)
     elif args.ui or len(sys.argv) == 1:
         wavs = _pick_files_ui()
         if not wavs:
-            print("No files selected."); sys.exit(0)
+            print("No files selected.")
+            sys.exit(0)
         recs = _wavs_to_recs(wavs)
         if not recs:
-            print("No valid WAV+TSV pairs selected.", file=sys.stderr); sys.exit(1)
+            print("No valid WAV+TSV pairs selected.", file=sys.stderr)
+            sys.exit(1)
     else:
         recs = collect_recordings(args.root)
         if not recs:
-            print(f"No CirCor recordings under {args.root}", file=sys.stderr); sys.exit(1)
+            print(f"No CirCor recordings under {args.root}", file=sys.stderr)
+            sys.exit(1)
         random.Random(args.seed).shuffle(recs)
         recs = recs[: args.n]
 

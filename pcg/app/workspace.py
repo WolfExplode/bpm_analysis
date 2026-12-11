@@ -26,6 +26,7 @@ from .audio import SOURCE_FILTERED, Player, load_playback_audio, original_audio_
 from .chart import DEFAULT_BPM_RANGE, annotation_bpm_curve, render_bpm_chart
 from .export_dialog import ExportDialog
 from .gain_editor import GainEditor
+from .range_edit import PendingRangeEdit, SelectionChanged
 from .recovery_editor import RecoveryEditor
 from .recording_panel import RecordingPanel
 from .items import BandsItem, EnvelopeItem, SpanRow, SpanRowsItem, TimeAxis, palette_row
@@ -303,7 +304,7 @@ class Workspace(QtWidgets.QWidget):
         self.range_worker = AnalyzeWorker(self)
         self.range_worker.progress.connect(self._on_worker_progress)
         self.range_worker.range_finished.connect(self._on_range_finished)
-        self._range_target = None  # path, AnnotationDoc, bounds, original intersecting spans
+        self._range_target: PendingRangeEdit | None = None
         self.trace_vis: Dict[str, bool] = settings.trace_visibility()
         self.lane_vis: Dict[str, bool] = settings.lane_visibility()
         self.stages_on: Dict[str, bool] = settings.stages()
@@ -2059,8 +2060,7 @@ class Workspace(QtWidgets.QWidget):
         if hint is not None and hint < 20:
             self.status.setText("BPM hint must be between 20 and 300, or Auto.")
             return
-        self._range_target = (self.path, self.doc, a, b,
-                              tuple(s for s in self.doc.spans if s.overlaps(a, b)))
+        self._range_target = PendingRangeEdit.capture(self.path, self.doc, a, b)
         self.range_worker.start_range(self.path, a, b, algorithm=algorithm.currentData(),
                                       channel=self.analysis.channel if self.analysis else recording.CHANNEL_MIXED,
                                       bpm_hint=hint)
@@ -2075,21 +2075,18 @@ class Workspace(QtWidgets.QWidget):
         self.rerun_btn.setEnabled(True)
         self.range_btn.setEnabled(True)
         self.progress_label.setText("")
-        if target is None or target[0] != self.path or target[1] is not self.doc:
+        if target is None or not target.matches(self.path, self.doc):
             return
         if error or result is None:
             self.status.setText("Cancelled" if error == "cancelled" else f"Selection analysis failed: {error}")
             return
-        _, doc, a, b, original = target
-        if (result.start, result.end) != (a, b):
-            self.status.setText("Selection result had different bounds; labels were kept.")
+        try:
+            changed = target.apply(result)
+        except SelectionChanged as exc:
+            self.status.setText(str(exc))
             return
-        if tuple(s for s in doc.spans if s.overlaps(a, b)) != original:
-            self.status.setText("Selection was edited while analysis ran; labels were kept. Run again to replace them.")
-            return
-        changed = doc.apply(lambda spans: an.replace_selection(spans, a, b, result.spans))
         self.selected = None
-        msg = (f"Re-labeled {clock_text(a)}–{clock_text(b)} with {result.algorithm}: "
+        msg = (f"Re-labeled {clock_text(target.start)}–{clock_text(target.end)} with {result.algorithm}: "
                f"{len(result.spans)} sounds. " + ("Ctrl+Z to undo; Ctrl+S to save." if changed else "Labels unchanged."))
         if result.gate_reasons:
             msg += " Rhythm check: " + "; ".join(result.gate_reasons)

@@ -1,10 +1,6 @@
 """
 Phase decision — decide S1/S2 once, from stable Beats, via a lens combiner.
 
-This is the evidence-anchored replacement for the two post-hoc swap stages
-(`_pass3_global_phase_correction`, `_pass3_interval_phase_relabel`). See
-docs/adr/0004-phase-decided-once-from-stable-beats.md.
-
 Shape (CONTEXT vocabulary):
   * The decision is made on a fixed list of Beat centres (sample indices) — the
     detected S1/S2 sounds, frozen before any Pass 3 stage mutates geometry.
@@ -160,7 +156,7 @@ def decode_phase(
     n = len(centers)
     if n < 4:
         return []
-    active = [l for l in lenses if l.active(ctx)]
+    active = [lens for lens in lenses if lens.active(ctx)]
     if not active:
         return []
     emit_lenses = active  # lenses self-select by kind via score_span returning 0
@@ -171,7 +167,7 @@ def decode_phase(
 
     def emission(i: int, s: int) -> float:
         kind = "S1" if s == 0 else "S2"
-        e = sum(l.weight * l.score_span(kind, c[i], c[i], ctx) for l in emit_lenses)
+        e = sum(lens.weight * lens.score_span(kind, c[i], c[i], ctx) for lens in emit_lenses)
         if inc is not None and margin and inc[i] is not None and inc[i] != kind:
             e -= margin  # tax a flip; keeping the incumbent label is free
         return e
@@ -181,7 +177,7 @@ def decode_phase(
         if gk is None:  # skipped beat: structural cost on a ~full-cycle gap
             dt = c[i] - c[j]
             return -(1.0 + (abs(dt - ctx.cycle) / ctx.cycle if ctx.cycle > 0 else 0.0))
-        return sum(l.weight * l.score_span(gk, c[j], c[i], ctx) for l in active)
+        return sum(lens.weight * lens.score_span(gk, c[j], c[i], ctx) for lens in active)
 
     dp = [[NEG, NEG] for _ in range(n)]
     back: List[List[Tuple[int, int]]] = [[(-1, -1), (-1, -1)] for _ in range(n)]

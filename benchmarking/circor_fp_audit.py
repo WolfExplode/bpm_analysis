@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.join(_THIS, "adapters"))
 sys.path.insert(0, _THIS)
 
 from adapters import circor as cc  # noqa: E402
-from bench_scoring import filter_to_windows, s1_centers, s2_centers  # noqa: E402
+from bench_scoring import filter_to_windows, s1_centers  # noqa: E402
 
 TOL = 0.06
 

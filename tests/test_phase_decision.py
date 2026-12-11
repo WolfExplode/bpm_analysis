@@ -6,20 +6,75 @@ decoder, and a fidelity check that timing-only decoding reproduces the legacy
 `_phase_subset_dp` chain exactly (so wiring it in changes only the substrate and
 ordering, never the decoder maths).
 """
-import os
 import random
-import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from pcg.engine.phase_decision import (  # noqa: E402
+from pcg.engine.phase_decision import (
     PhaseContext,
     TimingLens,
     build_context,
     decode_phase,
     decide_phase,
 )
-from pcg.engine.correction import _phase_subset_dp  # noqa: E402
+
+
+def _phase_subset_dp(
+    centers: list[float],
+    sys0: float,
+    dia0: float,
+    cycle: float,
+    skip_pen: float,
+    win: int = 6,
+) -> list[tuple[int, str]]:
+    """Pick the lowest-cost alternating S1/S2 chain through sound `centers`.
+
+    Each chosen consecutive pair pays |Δt − expected|/expected for its interval
+    (S1→S2 expects systole, S2→S1 diastole, same-state a full cycle = a skipped
+    beat). Sounds left off the chain are charged `skip_pen` each (spurious/noise).
+    O(n·win) dynamic program. Returns [(sound_index, "S1"/"S2"), …] in order.
+    """
+    n = len(centers)
+    if n < 4:
+        return []
+    INF = 1e18
+
+    def tcost(a: int, b: int, dt: float) -> float:
+        if a == 0 and b == 1:
+            return abs(dt - sys0) / sys0 if sys0 > 0 else INF
+        if a == 1 and b == 0:
+            return abs(dt - dia0) / dia0 if dia0 > 0 else INF
+        return 1.0 + (abs(dt - cycle) / cycle if cycle > 0 else 0.0)
+
+    dp = [[0.0, 0.0] for _ in range(n)]
+    back: list[list[tuple[int, int]]] = [[(-1, -1), (-1, -1)] for _ in range(n)]
+    for i in range(n):
+        for s in (0, 1):
+            best = skip_pen * i  # start the chain here: skip all earlier sounds
+            bj = (-1, -1)
+            for j in range(max(0, i - win), i):
+                dt = centers[i] - centers[j]
+                skipped = i - j - 1
+                for sj in (0, 1):
+                    c = dp[j][sj] + tcost(sj, s, dt) + skip_pen * skipped
+                    if c < best:
+                        best = c
+                        bj = (j, sj)
+            dp[i][s] = best
+            back[i][s] = bj
+    # Pick the cheapest endpoint, charging skips for sounds after it too.
+    ei, es, bc = 0, 0, INF
+    for i in range(n):
+        for s in (0, 1):
+            c = dp[i][s] + skip_pen * (n - 1 - i)
+            if c < bc:
+                bc = c
+                ei, es = i, s
+    out: list[tuple[int, str]] = []
+    i, s = ei, es
+    while i >= 0:
+        out.append((i, "S1" if s == 0 else "S2"))
+        i, s = back[i][s]
+    out.reverse()
+    return out
 
 
 def _ctx(sys0=60.0, dia0=240.0, bpm=120.0, ceiling=200.0):

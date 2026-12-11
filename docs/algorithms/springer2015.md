@@ -91,7 +91,7 @@ The original Springer pipeline does not do this: it uses a single global 
 
 Our modified Springer's approach uses a parametric Gaussian duration distribution conditioned on heart rate:
 $$P(d \mid \text{state}, HR) \propto \exp\bigl(-(d - \mu_{\text{state}}(HR))^2 / (2\sigma_{\text{state}}^2)\bigr)$$
-Where $\mu_{state}(HR)$ and $\sigma_{state}$ are parametric formulas fitted to [prior research](Segmentation of heart sound recordings by a duration-dependent hidden Markov model, Schmidt et al. (2010)) and time‑varying BPM informs our duration distribution.
+Where $\mu_{state}(HR)$ and $\sigma_{state}$ are parametric formulas fitted to prior research by Schmidt et al. (2010), “Segmentation of heart sound recordings by a duration-dependent hidden Markov model,” and time‑varying BPM informs our duration distribution.
 At each segment we use the local BPM (and systolic time) to choose the gaussian duration distribution $P(d∣state,HR(t))P(d∣state,HR(t))$ for that segment
 S1 and S2 use fixed means; systole and diastole means are functions of HR (and systolic time). Diastole duration varies inversely with heart rate
 

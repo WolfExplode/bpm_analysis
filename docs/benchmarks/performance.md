@@ -20,7 +20,7 @@ tests pass after each change.
 ## Changes shipped
 
 ### 1. Drop per-file `gc.collect()` — the big win
-[audio_preprocessing.py](../audio_preprocessing.py) forced a full `gc.collect()`
+[audio_preprocessing.py](../../pcg/engine/audio_preprocessing.py) forced a full `gc.collect()`
 after freeing the HF buffers on **every** normal run. The preceding `del`s already
 release those arrays, so the collection was wasted — and it dominated runtime
 (28% directly, more via cache thrash). Now gated behind `preprocess_force_gc`
@@ -29,7 +29,7 @@ release those arrays, so the collection was wasted — and it dominated runtime
 - **183 → 83 ms/file (2.2×)**; full run 31.6 → ~22 s. Benchmark + tests unchanged.
 
 ### 2. Exact O(n) centered moving average
-[audio_preprocessing.py](../audio_preprocessing.py) `_centered_moving_average`
+[audio_preprocessing.py](../../pcg/engine/audio_preprocessing.py) `_centered_moving_average`
 replaces two `pd.Series(...).rolling(min_periods=1, center=True).mean()` envelope
 smooths with a cumulative-sum form, **bit-exact** to pandas (≤1e-13, verified for
 even/odd windows). Minor (the costly rolling was the quantile, not the mean), but

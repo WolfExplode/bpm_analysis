@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(_THIS, "adapters"))
 sys.path.insert(0, _THIS)
 
 from adapters import circor as cc  # noqa: E402
-from bench_scoring import derive_metrics, filter_to_windows, s1_centers, s2_centers, score_file  # noqa: E402
+from bench_scoring import derive_metrics, filter_to_windows, s1_centers, score_file  # noqa: E402
 
 TOL = 0.06
 
@@ -105,13 +105,17 @@ def main():
     o_tp = o_fn = o_fp = 0
     for r in rows:
         best = r["normal"] if r["f1_normal"] >= r["f1_swapped"] else r["swapped"]
-        o_tp += best["tp"]; o_fn += best["fn"]; o_fp += best["fp"]
+        o_tp += best["tp"]
+        o_fn += best["fn"]
+        o_fp += best["fp"]
 
     # UNSUPERVISED rule: swap whenever pred_inv (median systole > diastole)
     u_tp = u_fn = u_fp = 0
     for r in rows:
         chosen = r["swapped"] if r.get("pred_inv") else r["normal"]
-        u_tp += chosen["tp"]; u_fn += chosen["fn"]; u_fp += chosen["fp"]
+        u_tp += chosen["tp"]
+        u_fn += chosen["fn"]
+        u_fp += chosen["fp"]
 
     # how well does the unsupervised cue agree with the oracle?
     oracle_swap = [r for r in rows if r["f1_swapped"] > r["f1_normal"]]

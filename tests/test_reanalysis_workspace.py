@@ -9,20 +9,26 @@ import soundfile as sf
 from PySide6 import QtCore, QtTest, QtWidgets
 
 from pcg import analysis, annotation as an
+from pcg.app.range_edit import PendingRangeEdit, SelectionChanged
 from pcg.app.state import AnnotationDoc, Settings
 from pcg.app.workspace import Workspace
 from pcg.reanalysis import RangeResult
 
 
 @pytest.fixture
-def workspace(tmp_path):
+def doc():
+    return AnnotationDoc(an.Annotation("fp", 10, "recording.wav", (
+        an.Span("S1", .9, 1.1), an.Span("S2", 1.3, 1.4), an.Span("S1", 3, 3.1))), None, draft=False)
+
+
+@pytest.fixture
+def workspace(tmp_path, doc):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     settings = Settings.__new__(Settings)
     settings.q = QtCore.QSettings(str(tmp_path / "ui.ini"), QtCore.QSettings.Format.IniFormat)
     ws = Workspace(settings, analysis.Library(tmp_path / "library"))
     ws.path = str(tmp_path / "recording.wav")
-    ws._set_doc(AnnotationDoc(an.Annotation("fp", 10, "recording.wav", (
-        an.Span("S1", .9, 1.1), an.Span("S2", 1.3, 1.4), an.Span("S1", 3, 3.1))), None, draft=False))
+    ws._set_doc(doc)
     ws.region = (1, 2)
     yield ws
     ws.shutdown()
@@ -30,18 +36,21 @@ def workspace(tmp_path):
     app.processEvents()
 
 
-def target(ws):
-    ws._range_target = (ws.path, ws.doc, 1, 2, tuple(s for s in ws.doc.spans if s.overlaps(1, 2)))
+@pytest.fixture
+def pending_workspace(workspace, monkeypatch):
+    monkeypatch.setattr(QtWidgets.QDialog, "exec", lambda _: QtWidgets.QDialog.DialogCode.Accepted)
+    monkeypatch.setattr(workspace.range_worker, "start_range", lambda *args, **kwargs: None)
+    workspace.rerun_selection()
+    return workspace
 
 
 def result():
     return RangeResult(1, 2, 0, 10, "springer", (an.Span("S1", 1.5, 1.6, an.ORIGIN_ALGORITHM),))
 
 
-def test_range_edit_undo_redo(workspace):
-    ws = workspace
+def test_range_edit_undo_redo(pending_workspace):
+    ws = pending_workspace
     original = ws.doc.spans
-    target(ws)
     ws._on_range_finished(result(), "")
     modified = ws.doc.spans
     assert modified != original
@@ -54,33 +63,40 @@ def test_range_edit_undo_redo(workspace):
 
 
 @pytest.mark.parametrize("error", ["cancelled", "algorithm failed"])
-def test_failed_or_cancelled_job_keeps_labels(workspace, error):
+def test_failed_or_cancelled_job_keeps_labels(pending_workspace, error):
+    workspace = pending_workspace
     original = workspace.doc.spans
-    target(workspace)
     workspace._on_range_finished(None, error)
     assert workspace.doc.spans == original
     assert not workspace.doc.dirty
 
 
-def test_edit_inside_selection_discards_inflight_result(workspace):
-    target(workspace)
-    workspace.doc.apply(lambda spans: an.place_sound(spans, "S2", 1.6, .1, 10))
-    modified = workspace.doc.spans
-    workspace._on_range_finished(result(), "")
-    assert workspace.doc.spans == modified
-    assert "edited while" in workspace.status.text()
+def test_edit_inside_selection_discards_inflight_result(doc):
+    pending = PendingRangeEdit.capture("recording.wav", doc, 1, 2)
+    doc.apply(lambda spans: an.place_sound(spans, "S2", 1.6, .1, 10))
+    modified = doc.spans
+    with pytest.raises(SelectionChanged, match="edited while"):
+        pending.apply(result())
+    assert doc.spans == modified
 
 
-def test_edit_outside_selection_survives_inflight_result(workspace):
-    target(workspace)
-    workspace.doc.apply(lambda spans: an.place_sound(spans, "S2", 8, .1, 10))
-    workspace._on_range_finished(result(), "")
-    assert any(s.center == 8 for s in workspace.doc.spans)
-    assert any(s.start == 1.5 for s in workspace.doc.spans)
+def test_edit_outside_selection_survives_inflight_result(doc):
+    pending = PendingRangeEdit.capture("recording.wav", doc, 1, 2)
+    doc.apply(lambda spans: an.place_sound(spans, "S2", 8, .1, 10))
+    assert pending.apply(result())
+    assert any(s.center == 8 for s in doc.spans)
+    assert any(s.start == 1.5 for s in doc.spans)
 
 
-def test_switching_annotation_discards_inflight_result(workspace):
-    target(workspace)
+def test_result_from_different_bounds_keeps_annotation(doc):
+    pending = PendingRangeEdit.capture("recording.wav", doc, 1, 3)
+    with pytest.raises(SelectionChanged, match="different bounds"):
+        pending.apply(result())
+    assert not doc.dirty
+
+
+def test_switching_annotation_discards_inflight_result(pending_workspace):
+    workspace = pending_workspace
     workspace._set_doc(AnnotationDoc(an.Annotation("other", 10, "other.wav"), None, draft=True))
     workspace._on_range_finished(result(), "")
     assert workspace.doc.spans == ()

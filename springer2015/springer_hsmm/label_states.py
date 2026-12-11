@@ -25,7 +25,6 @@ def label_pcg_states(
     states = np.zeros(n, dtype=np.int32)
 
     mean_S1 = 0.122 * sampling_frequency
-    std_S1 = 0.022 * sampling_frequency
     mean_S2 = 0.092 * sampling_frequency
     std_S2 = 0.022 * sampling_frequency
 

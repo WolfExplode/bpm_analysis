@@ -4,8 +4,6 @@ State duration distributions for the HSMM (S1, systole, S2, diastole).
 Translated from get_duration_distributions.m
 """
 
-from typing import Any
-
 from springer_hsmm.options import default_springer_hsmm_options
 
 

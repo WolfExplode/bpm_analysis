@@ -24,6 +24,8 @@ pcg/
 Terms (Recording, Analysis, Annotation, Defect, Disagreement, ...) are defined in
 [CONTEXT.md](CONTEXT.md); the design is in [docs/workspace-requirements.md](docs/workspace-requirements.md).
 
+For the repository layout, algorithm notes, and benchmark reports, see the [project guide](docs/README.md).
+
 - **Analyses** are stored in `library/` (or `$PCG_LIBRARY`), keyed by a fingerprint of the
   recording's audio samples, so renaming a file (including writing BPM into its name) never
   loses its Analysis. Nothing is written next to your recordings except Annotations.
@@ -125,7 +127,7 @@ run `python -m pcg analyze <file>` under a debugger.
 **Unit tests** — fast, deterministic, no audio fixtures:
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest tests/ -q
+python -m pytest
 ```
 See [tests/README.md](tests/README.md) for the per-module coverage table.
 
@@ -163,9 +165,9 @@ down an untrained default branch.
 **Invariant gate** — `python benchmarking/state_invariants.py` (no ground truth needed; see
 [debug_helpers/README.md](debug_helpers/README.md)).
 
-## Extra Features:
-Import the generated heart rate graph into Blender to easily calculate the change in bpm over time.
-Blender file and scripts are located in Blender BPM tool folder
+## Blender CSV workflow
+
+The historical Blender project can import BPM CSV files exported from the workspace. [Blender project and scripts](https://github.com/WolfExplode/bpm_analysis/tree/7ee71df6c113560c272258663925d8e1670ad679/Blender%20BPM%20tool)
 
 <img src="https://github.com/user-attachments/assets/20130a36-d990-43ba-9cb2-c4d4d248d069" alt="Import BlenderAsj3vbrst4v" width="360" />
 
@@ -176,7 +178,7 @@ Select the Geometry Nodes object and enter edit mode. This will allow you to cal
 <img src="https://github.com/user-attachments/assets/f41d8e27-f525-4736-b67a-18de4e4b98e5" alt="Place BlenderAsj3zdst4v" width="360" />
 <img src="https://github.com/user-attachments/assets/5d033948-f5b8-485f-9ebe-e9b87a6ee94c" alt="Adjust BlenderAsj3zny4v" width="360" />
 
-You can also make any BPM/Time graph and export it out of blender using the `Export graph data.py` script
+You can also make any BPM/Time graph and export it out of blender using the `Import_Export graph data.py` script
 
 Import any CSV file with format: Time(Seconds), Beats Per Minute — e.g. File → Export → BPM CSV in the
 workspace, or `python -m pcg export rec.wav --bpm-csv bpm.csv`.

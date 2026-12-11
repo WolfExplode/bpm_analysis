@@ -23,6 +23,8 @@ pcg/
 
 用語は [CONTEXT.md](CONTEXT.md)、設計は [docs/workspace-requirements.md](docs/workspace-requirements.md) を参照。
 
+ディレクトリ構成、アルゴリズムの資料、ベンチマーク結果は[プロジェクトガイド](docs/README.md)を参照してください。
+
 - **Analysis** は `library/`（または `$PCG_LIBRARY`）に、録音の音声サンプルのフィンガープリントをキーとして保存されます。
   ファイル名を変更しても（BPMタグの書き込みを含む）Analysis との対応は失われません。
 - `pcg/engine/config.py` またはエンジンのコードが変わると Analysis に「STALE」バッジが付きます。再解析は指示したときだけ（Ctrl+R / Run）。
@@ -53,9 +55,9 @@ python -m pcg export rec.wav --bpm-csv bpm.csv
 ワークスペースのキー操作はアプリの Help → Keys を参照してください（Space 再生、T 原音/フィルタ切替、1 / 2 で S1 / S2 配置、
 N + ドラッグでノイズ区間、Ctrl+R で再解析、Ctrl+Shift+C で表示範囲をテキストでコピー など）。
 
-## 追加機能:
-生成された心拍数グラフをBlenderにインポートして、時間経過に伴うBPMの変化を簡単に計算できます。
-Blenderファイルとスクリプトは Blender BPM tool フォルダに配置されています。
+## Blender での CSV 利用
+
+ワークスペースからエクスポートした BPM CSV は、以前の Blender プロジェクトで読み込めます。[Blender ファイルとスクリプト](https://github.com/WolfExplode/bpm_analysis/tree/7ee71df6c113560c272258663925d8e1670ad679/Blender%20BPM%20tool)
 
 <img src="https://github.com/user-attachments/assets/20130a36-d990-43ba-9cb2-c4d4d248d069" alt="BlenderへのインポートAsj3vbrst4v" width="360" />
 
@@ -66,6 +68,6 @@ Blenderファイルとスクリプトは Blender BPM tool フォルダに配置�
 <img src="https://github.com/user-attachments/assets/f41d8e27-f525-4736-b67a-18de4e4b98e5" alt="Place BlenderAsj3zdst4v" width="360" />
 <img src="https://github.com/user-attachments/assets/5d033948-f5b8-485f-9ebe-e9b87a6ee94c" alt="Adjust BlenderAsj3zny4v" width="360" />
 
-また、任意の BPM/時間 グラフを作成し、`Export graph data.py` スクリプトを使用してBlenderからエクスポートすることもできます。
+また、任意の BPM/時間 グラフを作成し、`Import_Export graph data.py` スクリプトを使用してBlenderからエクスポートすることもできます。
 
 フォーマット「Time(Seconds), Beats Per Minute」のCSVファイルをインポートできます
