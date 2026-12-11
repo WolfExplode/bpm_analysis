@@ -7,7 +7,7 @@ import numpy as np
 from scipy.ndimage import median_filter
 from scipy.special import expit
 
-from .frame_model import peak_features
+from .frame_model import FRAME_RATE, peak_features, s1_frame_peaks
 from .peak_utils import PeakType
 
 
@@ -172,12 +172,44 @@ def _decode_cycles(times, scores):
     return selected
 
 
-def refine_s1_candidates(raw_peaks, envelope, sample_rate, first_sounds, pairs, frame_probs=None):
-    """Choose cycle anchors and retain observed S2s inside the newly selected cycles."""
+def frame_candidates(peaks, envelope, sample_rate, frame_probs, threshold):
+    """Frame-model S1s with no envelope candidate within 40 ms, placed on the envelope maximum
+    within 30 ms. Recovers beats whose envelope peak was merged into noise or a louder sound."""
+    if frame_probs is None or threshold >= 1:
+        return np.empty(0, dtype=np.intp)
+    centre = np.round(s1_frame_peaks(frame_probs, threshold) * (sample_rate / FRAME_RATE)).astype(np.intp)
+    reach = round(0.03 * sample_rate)
+    added = []
+    for c in centre:
+        lo, hi = max(0, c - reach), min(len(envelope), c + reach + 1)
+        if hi <= lo:
+            continue
+        snapped = lo + int(np.argmax(envelope[lo:hi]))
+        right = np.searchsorted(peaks, snapped)
+        near = peaks[max(0, right - 1):right + 1]
+        if not len(near) or np.min(np.abs(near - snapped)) > 0.04 * sample_rate:
+            added.append(snapped)
+    return np.asarray(added, dtype=np.intp)
+
+
+def refine_s1_candidates(raw_peaks, envelope, sample_rate, first_sounds, pairs, frame_probs=None,
+                         candidate_threshold=1.0, evidence_weight=0.0, evidence_clip=np.inf):
+    """Choose cycle anchors and retain observed S2s inside the newly selected cycles.
+
+    candidate_threshold < 1 adds frame-model S1s that have no envelope candidate;
+    evidence_weight adds that multiple of the frame model's S1 log odds, limited to
+    +/- evidence_clip, to each score.
+    """
     peaks = np.unique(raw_peaks).astype(np.intp)
+    extra = frame_candidates(peaks, envelope, sample_rate, frame_probs, candidate_threshold)
+    if len(extra):
+        peaks = np.union1d(peaks, extra).astype(np.intp)
     if len(peaks) < 4:
         return None
     scores = classify_sounds(peaks, envelope, sample_rate, first_sounds, frame_probs)
+    if frame_probs is not None and evidence_weight:
+        s1 = np.clip(peak_features(peaks / float(sample_rate), frame_probs)[:, 0], 1e-3, 1 - 1e-3)
+        scores = scores + evidence_weight * np.clip(np.log(s1 / (1 - s1)), -evidence_clip, evidence_clip)
     selected = peaks[_decode_cycles(peaks / float(sample_rate), scores)]
     if len(selected) < 2:
         return None
@@ -199,11 +231,12 @@ def refine_s1_candidates(raw_peaks, envelope, sample_rate, first_sounds, pairs, 
     return selected, new_pairs, peaks, expit(scores)
 
 
-def apply_s1_classifier(raw_peaks, envelope, sample_rate, first_sounds, analysis_data, frame_probs=None):
+def apply_s1_classifier(raw_peaks, envelope, sample_rate, first_sounds, analysis_data, frame_probs=None,
+                        candidate_threshold=1.0, evidence_weight=0.0, evidence_clip=np.inf):
     """Update Pass 2 peak markers, scores and cycle seeds from the same decision."""
     refined = refine_s1_candidates(
         raw_peaks, envelope, sample_rate, first_sounds, analysis_data.get("s1_s2_pairs") or [],
-        frame_probs,
+        frame_probs, candidate_threshold, evidence_weight, evidence_clip,
     )
     if refined is None:
         return first_sounds

@@ -50,3 +50,33 @@ def test_rapid_unpaired_cycles_leave_room_for_diastole():
     final, data = run_pass3_correction(anchors, anchors, {"s1_classifier_applied": True}, envelope, rate, params)
     np.testing.assert_array_equal(final, anchors)
     assert find_sequence_violations(data["pass3_state_boundaries"]) == []
+
+
+def test_frame_candidates_add_only_beats_without_an_envelope_candidate():
+    rate = 600  # 6 samples per 10 ms frame
+    envelope = np.zeros(1200)
+    envelope[[300, 606, 900]] = 1.0
+    probs = np.zeros((200, 3))
+    probs[[50, 101, 150], 1] = 0.9  # near 300 (has a candidate), at 606 and at 900
+    added = sound_classifier.frame_candidates(np.array([300]), envelope, rate, probs, 0.3)
+    np.testing.assert_array_equal(added, [606, 900])
+    assert len(sound_classifier.frame_candidates(np.array([300]), envelope, rate, probs, 1.0)) == 0
+    assert len(sound_classifier.frame_candidates(np.array([300]), envelope, rate, None, 0.3)) == 0
+
+
+def test_frame_evidence_is_capped_so_rhythm_can_outvote_it(monkeypatch):
+    peaks = np.array([60, 120, 180, 240, 300])
+    monkeypatch.setattr(sound_classifier, "classify_sounds", lambda *args: np.zeros(len(peaks)))
+    probs = np.full((60, 3), 1e-6)
+    probs[:, 1] = 0.999
+    seen = {}
+
+    def decode(times, scores):
+        seen["scores"] = scores
+        return np.ones(len(times), dtype=bool)
+
+    monkeypatch.setattr(sound_classifier, "_decode_cycles", decode)
+    sound_classifier.refine_s1_candidates(peaks, np.ones(360), 100, peaks, [], probs,
+                                          evidence_weight=2.0, evidence_clip=1.0)
+    np.testing.assert_allclose(seen["scores"], 2.0)
+

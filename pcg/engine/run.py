@@ -505,8 +505,13 @@ def _run_algorithm_pass(
         s1_peaks, all_raw_peaks, analysis_data = classifier.classify_peaks()
         if param(params, "enable_s1_classifier"):
             frame_probs = frame_probabilities(envelopes.get("analysis_audio"), sample_rate)
-            s1_peaks = apply_s1_classifier(all_raw_peaks, algorithm_envelope, sample_rate,
-                                           s1_peaks, analysis_data, frame_probs=frame_probs)
+            s1_peaks = apply_s1_classifier(
+                all_raw_peaks, algorithm_envelope, sample_rate, s1_peaks, analysis_data,
+                frame_probs=frame_probs,
+                candidate_threshold=float(param(params, "s1_frame_candidate_threshold")),
+                evidence_weight=float(param(params, "s1_frame_evidence_weight")),
+                evidence_clip=float(param(params, "s1_frame_evidence_clip")),
+            )
             if frame_probs is not None:
                 for column, name, role in ((1, "Frame model S1 probability", ROLE_S1),
                                            (2, "Frame model S2 probability", ROLE_S2)):

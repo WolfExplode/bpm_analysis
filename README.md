@@ -162,6 +162,15 @@ is trained on come from a model that never heard that source. Retrain both toget
 without the frame model file the frame features are missing and the trees send them
 down an untrained default branch.
 
+The sequence decoder also reads the frame model directly. It adds the model's S1 log
+odds, capped at ±1, to each candidate's classifier score (`s1_frame_evidence_weight`,
+`s1_frame_evidence_clip`), and adds a candidate where the model finds an S1 that has no
+envelope peak (`s1_frame_candidate_threshold`). See
+[frame-evidence decoding](docs/benchmarks/frame-evidence-decoding.md).
+
+`benchmarking/run_benchmark.py` reports predicted S1s inside spans marked noisy, or
+in time no Annotation span covers, as unscored rather than as errors.
+
 **Invariant gate** — `python benchmarking/state_invariants.py` (no ground truth needed; see
 [debug_helpers/README.md](debug_helpers/README.md)).
 

@@ -17,6 +17,9 @@ Error types:
     miss        Manual S1 with no predicted S1 or S2 within tolerance.
     extra       Predicted S1 with no corresponding manual S1.
 
+Predicted S1s inside spans marked noisy, or in time no Annotation span covers, have
+no ground truth: they are reported as unscored, not as errors.
+
 JSON summary written to benchmark_result.json alongside this script.
 """
 
@@ -44,6 +47,7 @@ from pcg.engine import run_analysis  # noqa: E402
 # ---------------------------------------------------------------------------
 
 TOLERANCE_SEC = 0.10   # max center-time distance for an S1-to-S1 match
+UNSCORED_SLACK_SEC = 0.05  # labelled spans extend this far when deciding a prediction is scored
 FLIP_N = 2             # consecutive wrong-phase matches before declaring a flip
 FLIP_RECOVERY_N = 2    # consecutive correct matches needed to exit a flip region
 
@@ -367,12 +371,20 @@ def compare_file(
         assert flip_start_time is not None  # set whenever in_flip is True
         flip_time_regions.append((flip_start_time, manual_centers[-1]))
 
-    # Extra errors: unmatched predicted S1s outside flip regions
+    # Extra errors: unmatched predicted S1s outside flip regions. Time the Annotation
+    # leaves unscored (spans marked noisy, and any time no span covers) has no ground
+    # truth, so predictions there are counted as unscored rather than extra.
+    scored_spans = [(s - UNSCORED_SLACK_SEC, e + UNSCORED_SLACK_SEC)
+                    for s, e, st in manual_all if st != "noisy"]
+    unscored_extra = 0
     for j, (ps, pe) in enumerate(pred_s1):
         if pred_s1_used[j]:
             continue
         pc = _seg_center(ps, pe)
         if any(ft[0] - TOLERANCE_SEC <= pc <= ft[1] + TOLERANCE_SEC for ft in flip_time_regions):
+            continue
+        if not any(s <= pc <= e for s, e in scored_spans):
+            unscored_extra += 1
             continue
         errors.append({
             "time_sec": round(pc, 3),
@@ -406,6 +418,7 @@ def compare_file(
         "flip_errors": sum(1 for e in errors if e["type"] == "phase_flip"),
         "miss_errors": sum(1 for e in errors if e["type"] == "miss"),
         "extra_errors": sum(1 for e in errors if e["type"] == "extra"),
+        "unscored_extra": unscored_extra,
         "total_errors": len(errors),
         "errors": errors,
     }
@@ -517,6 +530,7 @@ def run_benchmark(input_dir: str, jobs: int = 1) -> None:
         return
 
     total_errors = total_flip = total_miss = total_extra = total_manual_s1 = 0
+    total_unscored = 0
     file_results = []
 
     # Group by subdir for subtotals
@@ -559,6 +573,7 @@ def run_benchmark(input_dir: str, jobs: int = 1) -> None:
         total_flip += result["flip_errors"]
         total_miss += result["miss_errors"]
         total_extra += result["extra_errors"]
+        total_unscored += result["unscored_extra"]
         sub_s1 += n_s1
         sub_errors += n_err
         sub_flip += result["flip_errors"]
@@ -595,6 +610,7 @@ def run_benchmark(input_dir: str, jobs: int = 1) -> None:
     print(f"    phase_flip   : {total_flip}")
     print(f"    miss         : {total_miss}")
     print(f"    extra        : {total_extra}")
+    print(f"  unscored S1    : {total_unscored}  (in noisy or unlabelled time)")
     print(sep)
 
     # JSON for programmatic consumption
@@ -609,6 +625,7 @@ def run_benchmark(input_dir: str, jobs: int = 1) -> None:
         "flip_errors": total_flip,
         "miss_errors": total_miss,
         "extra_errors": total_extra,
+        "unscored_extra": total_unscored,
         "per_file": [
             {k: v for k, v in r.items() if k != "errors"}
             for r in file_results
@@ -641,6 +658,7 @@ def run_benchmark(input_dir: str, jobs: int = 1) -> None:
         "flip_errors": total_flip,
         "miss_errors": total_miss,
         "extra_errors": total_extra,
+        "unscored_extra": total_unscored,
         "per_file": [
             {
                 "file": os.path.basename(r["file"]),

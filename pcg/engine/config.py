@@ -8,6 +8,9 @@ import logging
 
 DEFAULT_PARAMS = {
     "enable_s1_classifier": True,  # Refine native S1 anchors using sound shape and local rhythm.
+    "s1_frame_candidate_threshold": 0.3,  # Frame-model P(S1) at which a beat with no envelope candidate becomes one (1 = off).
+    "s1_frame_evidence_weight": 1.0,  # Multiple of the frame model's S1 log odds added to each candidate's classifier score.
+    "s1_frame_evidence_clip": 1.0,  # Limit on the frame model's S1 log odds before weighting, so the rhythm cost can still outvote it.
     # =================================================================================
     # 1. General & Preprocessing Settings
     # Controls the initial loading and filtering of the audio.

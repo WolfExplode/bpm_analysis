@@ -47,3 +47,10 @@ def test_peak_features_are_missing_without_a_model_and_read_nearby_frames():
     assert features[1, 0] == pytest.approx(0.8)
     assert features[0, 0] == pytest.approx(0.05)
     assert features[1, 2] > 0 > features[0, 2] - 1e-9
+
+
+def test_s1_frame_peaks_marks_the_maximum_of_each_run_above_threshold():
+    probs = np.zeros((12, 3))
+    probs[:, 1] = [0.1, 0.4, 0.9, 0.5, 0.1, 0.1, 0.6, 0.7, 0.2, 0.1, 0.1, 0.35]
+    np.testing.assert_array_equal(frame_model.s1_frame_peaks(probs, 0.3), [2, 7, 11])
+    assert len(frame_model.s1_frame_peaks(probs, 0.95)) == 0

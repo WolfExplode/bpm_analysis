@@ -88,6 +88,14 @@ def frame_probabilities(audio, sample_rate):
     return predict_frames(frame_inputs(audio, sample_rate))
 
 
+def s1_frame_peaks(probabilities, threshold):
+    """Frame index of the P(S1) maximum in each run of frames at or above the threshold."""
+    above = np.append(probabilities[:, 1] >= threshold, False).astype(np.int8)
+    edges = np.diff(np.concatenate(([0], above)))
+    starts, ends = np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)
+    return np.array([a + int(np.argmax(probabilities[a:b, 1])) for a, b in zip(starts, ends)], dtype=int)
+
+
 def peak_features(times, probabilities):
     """Per candidate: S1 and S2 evidence near it, their contrast, and S1 evidence of its neighbours."""
     n = len(times)
