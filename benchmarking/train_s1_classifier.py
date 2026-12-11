@@ -7,6 +7,8 @@ Training requires scikit-learn. The engine loads only numeric tree arrays at run
 import argparse
 import csv
 import hashlib
+import os
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -95,6 +97,38 @@ def export_model(model, path):
     np.savez_compressed(path, **arrays, bias=model._baseline_prediction.item(), depth=model.max_depth)
 
 
+def recording_rows(task):
+    """Feature rows, targets and weights for one annotated recording (None if too short)."""
+    path, frame_probs = task
+    wav = find_audio(path)
+    if wav is None:
+        raise ValueError(f"Missing recording for {path}")
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+        spans = [(float(r["start_sec"]), float(r["end_sec"]), r["state"]) for r in rows]
+        sounds = [((a + b) / 2, row.get("source")) for (a, b, state), row in zip(spans, rows)
+                  if state in ("S1", "S2")]
+    first = []
+
+    def collect(stage, payload):
+        if stage == "pass2":
+            first.extend(payload["s1_peaks"])
+
+    result = run_analysis(
+        str(wav), dict(DEFAULT_PARAMS, enable_s1_classifier=False), compute_pass2_metrics=True, on_stage=collect
+    )
+    raw = np.unique(result.all_raw_peaks)
+    if len(raw) < 4:
+        return None
+    times = raw / result.sample_rate
+    x = sound_features(raw, result.algorithm_envelope, result.sample_rate, first, frame_probs)
+    valid = (times >= min(s[0] for s in spans)) & (times <= max(s[1] for s in spans))
+    for a, b, kind in spans:
+        if kind == "noisy":
+            valid &= ~((times >= a) & (times < b))
+    return x[valid], targets(times, spans)[valid], annotation_weights(times[valid], sounds)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
@@ -102,6 +136,7 @@ def main():
     parser.add_argument("--frame-oof", type=Path, default=None,
                         help="out-of-fold frame probabilities from train_frame_model (outputs/frame_model/oof.npz); "
                              "without it the frame-model features are left missing")
+    parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     args = parser.parse_args()
     paths = sorted(args.root.rglob("*_manual_state_se*.csv"))
     reserved = held_out(paths)
@@ -109,41 +144,18 @@ def main():
     if args.frame_oof is not None:
         with np.load(args.frame_oof) as data:
             frame_oof = {str(name): data[f"p{i}"] for i, name in enumerate(data["names"])}
-    features, labels, weights = [], [], []
+    tasks = []
     for path in paths:
         if path in reserved:
             continue
-        wav = find_audio(path)
-        if wav is None:
-            raise ValueError(f"Missing recording for {path}")
-        with path.open(encoding="utf-8-sig", newline="") as stream:
-            rows = list(csv.DictReader(stream))
-            spans = [(float(r["start_sec"]), float(r["end_sec"]), r["state"]) for r in rows]
-            sounds = [((a + b) / 2, row.get("source")) for (a, b, state), row in zip(spans, rows)
-                      if state in ("S1", "S2")]
-        first = []
-
-        def collect(stage, payload):
-            if stage == "pass2":
-                first.extend(payload["s1_peaks"])
-
-        result = run_analysis(
-            str(wav), dict(DEFAULT_PARAMS, enable_s1_classifier=False), compute_pass2_metrics=True, on_stage=collect
-        )
-        raw = np.unique(result.all_raw_peaks)
-        if len(raw) < 4:
-            continue
-        times = raw / result.sample_rate
         if args.frame_oof is not None and str(path) not in frame_oof:
             raise ValueError(f"No out-of-fold frame probabilities for {path}")
-        x = sound_features(raw, result.algorithm_envelope, result.sample_rate, first, frame_oof.get(str(path)))
-        valid = (times >= min(s[0] for s in spans)) & (times <= max(s[1] for s in spans))
-        for a, b, kind in spans:
-            if kind == "noisy":
-                valid &= ~((times >= a) & (times < b))
-        features.append(x[valid])
-        labels.append(targets(times, spans)[valid])
-        weights.append(annotation_weights(times[valid], sounds))
+        tasks.append((path, frame_oof.get(str(path))))
+    # Each recording runs the engine independently (with the classifier off, so the
+    # result does not depend on any model); run them in parallel.
+    with ProcessPoolExecutor(args.jobs) as pool:
+        rows = [r for r in pool.map(recording_rows, tasks) if r is not None]
+    features, labels, weights = (list(part) for part in zip(*rows))
     export_model(fit_model(features, labels, weights), args.output)
 
 

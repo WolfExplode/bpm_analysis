@@ -2,15 +2,23 @@
 
 Run from the repository root:  python -m benchmarking.train_frame_model inputs
 Requires PyTorch (uses CUDA when available); the engine runs the result with NumPy only.
+Batches are built while the GPU trains on the previous one (pinned double buffers).
 
 Recordings reserved by train_s1_classifier.held_out are never trained on. The remaining
 recordings are split into folds by source (one uploader or series per fold, see
 source_group), so out-of-fold probabilities come from a model that never heard that source.
+
+--ephnogram ROOT adds ECG-labelled EPHNOGRAM windows (see benchmarking/ephnogram_frames.py)
+to every model, as --ephnogram-share of each batch. --ephnogram-subjects limits them to
+named subjects, so the others stay unheard for testing. They never enter the out-of-fold
+probabilities, which cover manual recordings only.
+
 Writes:
   pcg/engine/frame_model.npz          final model, trained on every non-reserved recording
   outputs/frame_model/oof.npz         out-of-fold probabilities per recording, for
                                       train_s1_classifier --frame-oof
   outputs/frame_model/report.json     frame and S1 event scores per fold and on reserved files
+(--work changes the outputs/frame_model folder.)
 """
 
 import argparse
@@ -107,24 +115,26 @@ class FrameNet(nn.Module):
         return w
 
 
-def train(recordings, steps, seed, device, crop=1000, batch=32):
-    rng = np.random.default_rng(seed)
-    torch.manual_seed(seed)
-    n_in = recordings[0]["x"].shape[1]
-    net = FrameNet(n_in).to(device)
-    opt = torch.optim.AdamW(net.parameters(), lr=3e-3, weight_decay=1e-4)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=3e-3, total_steps=steps, pct_start=0.1)
-    weight = torch.tensor([1.0, 2.0, 2.0], device=device)
-    labelled = np.array([(r["y"] != IGNORE).sum() for r in recordings], dtype=float)
-    pick = labelled / labelled.sum()
-    net.train()
-    for _ in range(steps):
-        xb = np.zeros((batch, n_in, crop), dtype=np.float32)
-        yb = np.full((batch, crop), IGNORE, dtype=np.int64)
-        for b, r in enumerate(rng.choice(len(recordings), size=batch, p=pick)):
-            rec = recordings[r]
-            idx = np.flatnonzero(rec["y"] != IGNORE)
-            start = int(np.clip(rng.choice(idx) - rng.integers(crop), 0, max(0, len(rec["y"]) - crop)))
+class _Sampler:
+    """Random training crops from one model's recordings, driven by that model's seed."""
+
+    def __init__(self, recordings, seed, extra=(), extra_share=0.0):
+        self.rng = np.random.default_rng(seed)
+        labelled = np.array([(r["y"] != IGNORE).sum() for r in recordings], dtype=float)
+        self.pick = labelled / labelled.sum()
+        if len(extra) and extra_share > 0:
+            more = np.array([(r["y"] != IGNORE).sum() for r in extra], dtype=float)
+            self.pick = np.concatenate((self.pick * (1 - extra_share), more / more.sum() * extra_share))
+            recordings = list(recordings) + list(extra)
+        self.recordings = recordings
+        self.labelled_at = [np.flatnonzero(r["y"] != IGNORE) for r in recordings]
+
+    def fill(self, xb, yb):
+        rng, n_in, crop = self.rng, xb.shape[1], xb.shape[2]
+        for b, r in enumerate(rng.choice(len(self.recordings), size=len(xb), p=self.pick)):
+            rec = self.recordings[r]
+            start = int(np.clip(rng.choice(self.labelled_at[r]) - rng.integers(crop), 0,
+                                max(0, len(rec["y"]) - crop)))
             seg_x = rec["x"][start:start + crop].T
             seg_y = rec["y"][start:start + crop]
             xb[b, :, :seg_x.shape[1]] = seg_x
@@ -136,15 +146,47 @@ def train(recordings, steps, seed, device, crop=1000, batch=32):
             if rng.random() < 0.3:
                 t0 = rng.integers(crop)
                 xb[b, :, t0:t0 + rng.integers(5, 25)] = 0
-        logits = net(torch.from_numpy(xb).to(device))
-        loss = nn.functional.cross_entropy(logits, torch.from_numpy(yb).to(device), weight=weight,
-                                           ignore_index=IGNORE)
+
+
+def train_one(recordings, steps, seed, device, crop=1000, batch=32, extra=(), extra_share=0.0):
+    torch.manual_seed(seed)
+    n_in = recordings[0]["x"].shape[1]
+    net = FrameNet(n_in).to(device)
+    opt = torch.optim.AdamW(net.parameters(), lr=3e-3, weight_decay=1e-4)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=3e-3, total_steps=steps, pct_start=0.1)
+    weight = torch.tensor([1.0, 2.0, 2.0], device=device)
+    sampler = _Sampler(recordings, seed, extra, extra_share)
+    # Two pinned host buffers: the next batch is built while the GPU still trains on the
+    # last one, instead of waiting for a blocking copy from pageable memory.
+    cuda = torch.device(device).type == "cuda"
+    buffers = [(torch.empty((batch, n_in, crop), dtype=torch.float32, pin_memory=cuda),
+                torch.empty((batch, crop), dtype=torch.int64, pin_memory=cuda)) for _ in range(2)]
+    copied = [None, None]
+    net.train()
+    for step in range(steps):
+        xb, yb = buffers[step % 2]
+        if copied[step % 2] is not None:
+            copied[step % 2].synchronize()  # its previous copy to the GPU has finished
+        x, y = xb.numpy(), yb.numpy()
+        x.fill(0.0)
+        y.fill(IGNORE)
+        sampler.fill(x, y)
+        xg, yg = xb.to(device, non_blocking=True), yb.to(device, non_blocking=True)
+        if cuda:
+            copied[step % 2] = torch.cuda.Event()
+            copied[step % 2].record()
+        loss = nn.functional.cross_entropy(net(xg), yg, weight=weight, ignore_index=IGNORE)
         opt.zero_grad()
         loss.backward()
         opt.step()
         sched.step()
     net.eval()
     return net
+
+
+def train(sets, steps, seeds, device, **kwargs):
+    """One model per recording set; each has its own seed-driven batches and initial weights."""
+    return [train_one(recordings, steps, seed, device, **kwargs) for recordings, seed in zip(sets, seeds)]
 
 
 def s1_events(probabilities, threshold=0.5, min_gap=0.15):
@@ -217,8 +259,20 @@ def main():
     parser.add_argument("--steps", type=int, default=3000)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--output", type=Path, default=Path("pcg/engine/frame_model.npz"))
+    parser.add_argument("--work", type=Path, default=CACHE, help="folder for oof.npz and report.json")
+    parser.add_argument("--ephnogram", type=Path, default=None, help="EPHNOGRAM root (adds ECG-labelled windows)")
+    parser.add_argument("--ephnogram-subjects", default="", help="comma-separated subject IDs (default: all)")
+    parser.add_argument("--ephnogram-share", type=float, default=0.5, help="share of each batch from EPHNOGRAM")
     args = parser.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    extra, subjects = [], None
+    if args.ephnogram is not None:
+        from benchmarking.ephnogram_frames import load_windows
+        subjects = {s.strip() for s in args.ephnogram_subjects.split(",") if s.strip()} or None
+        extra = load_windows(str(args.ephnogram), subjects)
+        print(f"EPHNOGRAM: {len(extra)} windows from {len({w['subject'] for w in extra})} subjects")
+    share = args.ephnogram_share if extra else 0.0
+    extra_subjects, extra_windows = sorted({w["subject"] for w in extra}), len(extra)
 
     paths = sorted(args.root.rglob("*_manual_state_se*.csv"))
     reserved = held_out(paths)
@@ -236,13 +290,19 @@ def main():
         fold_of[g] = k
         load[k] += sum(len(r["x"]) for r in groups[g])
 
-    report = {"device": device, "steps": args.steps, "folds": []}
+    report = {"device": device, "steps": args.steps, "folds": [],
+              "ephnogram_windows": extra_windows, "ephnogram_subjects": extra_subjects,
+              "ephnogram_share": share}
+    # One model per fold (trained without that fold, scoring it) plus the final model.
+    held_sets = [[r for r in train_set if fold_of[source_group(r["path"])] == k] for k in range(args.folds)]
+    sets = [[r for r in train_set if fold_of[source_group(r["path"])] != k] for k in range(args.folds)]
+    seeds = [args.seed + k for k in range(args.folds)]
+    nets = train(sets + [train_set], args.steps, seeds + [args.seed + 100], device, extra=extra, extra_share=share)
+    del extra
+
     oof = {}
-    for k in range(args.folds):
-        fit = [r for r in train_set if fold_of[source_group(r["path"])] != k]
-        held = [r for r in train_set if fold_of[source_group(r["path"])] == k]
-        net = train(fit, args.steps, args.seed + k, device)
-        probs = [predict(net, r["x"], device) for r in held]
+    for k, held in enumerate(held_sets):
+        probs = [predict(nets[k], r["x"], device) for r in held]
         for r, p in zip(held, probs):
             oof[str(r["path"])] = p
         scores = summarise(held, probs)
@@ -252,17 +312,16 @@ def main():
     report["out_of_fold"] = summarise(train_set, [oof[str(r["path"])] for r in train_set])
     print("out-of-fold:", json.dumps(report["out_of_fold"]))
 
-    net = train(train_set, args.steps, args.seed + 100, device)
-    weights = net.export()
+    weights = nets[-1].export()
     np.savez_compressed(args.output, **weights)
     # Score reserved recordings with the exported NumPy inference, as the engine will run it.
     report["reserved"] = summarise(test_set, [predict_frames(r["x"], weights) for r in test_set])
     print("reserved:", json.dumps(report["reserved"]))
 
-    CACHE.mkdir(parents=True, exist_ok=True)
+    args.work.mkdir(parents=True, exist_ok=True)
     names = sorted(oof)
-    np.savez_compressed(CACHE / "oof.npz", names=np.array(names), **{f"p{i}": oof[n] for i, n in enumerate(names)})
-    (CACHE / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+    np.savez_compressed(args.work / "oof.npz", names=np.array(names), **{f"p{i}": oof[n] for i, n in enumerate(names)})
+    (args.work / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

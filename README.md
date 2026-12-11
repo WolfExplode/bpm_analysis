@@ -153,7 +153,7 @@ spectrum. It adds how each candidate sounds to the envelope and rhythm evidence,
 its S1 and S2 probabilities appear as traces in the workspace. The engine runs it with
 NumPy (`pcg/engine/frame_model.npz`); training needs PyTorch, preferably with CUDA:
 ```bash
-python -m benchmarking.train_frame_model inputs
+python -m benchmarking.train_frame_model inputs --steps 4000 --ephnogram <EPHNOGRAM root>
 python -m benchmarking.train_s1_classifier inputs --frame-oof outputs/frame_model/oof.npz
 ```
 The first command never trains on the classifier's reserved recordings. It splits the
@@ -161,6 +161,14 @@ rest into folds by uploader or series, so the out-of-fold probabilities the clas
 is trained on come from a model that never heard that source. Retrain both together:
 without the frame model file the frame features are missing and the trees send them
 down an untrained default branch.
+
+`--ephnogram` adds half of each training batch from
+[EPHNOGRAM](https://physionet.org/content/ephnogram/) exercise and rest recordings. They are
+labelled from the simultaneous ECG
+([benchmarking/ephnogram_frames.py](benchmarking/ephnogram_frames.py)), using only windows
+whose PCG is noted Good and whose ECG timing is physiological. See
+[EPHNOGRAM training](docs/benchmarks/ephnogram-training.md). On a GPU the frame trainer
+takes about two minutes, and the classifier trainer about thirty seconds.
 
 The sequence decoder also reads the frame model directly. It adds the model's S1 log
 odds, capped at ±1, to each candidate's classifier score (`s1_frame_evidence_weight`,
