@@ -27,6 +27,8 @@ from .config import param, validate_params
 from .time_utils import dense_time_grid, rasterize_timeseries_linear, STANDARD_DT_SEC
 from .classifier import PeakClassifier
 from .sound_classifier import apply_s1_classifier
+from .frame_model import FRAME_RATE, frame_probabilities
+from .traces import LANE_SCORES, ROLE_S1, ROLE_S2, emit_trace
 from .hrv import (
     calculate_bpm_series,
     calculate_bpm_series_from_s1_state_labels,
@@ -502,8 +504,15 @@ def _run_algorithm_pass(
         )
         s1_peaks, all_raw_peaks, analysis_data = classifier.classify_peaks()
         if param(params, "enable_s1_classifier"):
+            frame_probs = frame_probabilities(envelopes.get("analysis_audio"), sample_rate)
             s1_peaks = apply_s1_classifier(all_raw_peaks, algorithm_envelope, sample_rate,
-                                           s1_peaks, analysis_data)
+                                           s1_peaks, analysis_data, frame_probs=frame_probs)
+            if frame_probs is not None:
+                for column, name, role in ((1, "Frame model S1 probability", ROLE_S1),
+                                           (2, "Frame model S2 probability", ROLE_S2)):
+                    emit_trace(analysis_data, name, group="Pass 2", lane=LANE_SCORES, x=[],
+                               y=frame_probs[:, column], t0=0.0, dt=1.0 / FRAME_RATE, role=role,
+                               estimate=True)
         _attach_envelopes(analysis_data, envelopes)
 
         # Pass 2 metrics are optional: callers want them for pass 2 output / as the
@@ -653,6 +662,7 @@ def run_analysis(
         troughs,
         inverse_band_envelope,
         noise_removed_envelope,
+        analysis_audio,
     ) = preprocess_audio(wav_file_path, params, debug_audio_sink)
 
     algorithm_envelope = (
@@ -695,6 +705,7 @@ def run_analysis(
             "inverse_band_envelope": inverse_band_envelope,
             "noise_removed_envelope": noise_removed_envelope,
             "noise_event_segments": noise_event_segments,
+            "analysis_audio": analysis_audio,
         },
         duration_sec=duration_sec,
         compute_pass2_metrics=compute_pass2_metrics,

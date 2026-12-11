@@ -316,8 +316,10 @@ def preprocess_audio(
     file_path: str,
     params: Dict,
     debug_audio_sink: Optional[DebugAudioSink] = None,
-) -> Tuple[np.ndarray, int, pd.Series, np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]:
+) -> Tuple[np.ndarray, int, pd.Series, np.ndarray, Optional[np.ndarray], Optional[np.ndarray], np.ndarray]:
     """Load, condition and envelope the recording; never writes files.
+
+    The last item is the band-passed audio at the analysis rate (input to the frame model).
 
     debug_audio_sink, when given, receives intermediate signals for debug playback as
     (kind, signal, sample_rate) with kind "filtered" (bandpass @ analysis rate) or
@@ -573,4 +575,5 @@ def preprocess_audio(
         trough_indices,
         inverse_band_envelope,
         noise_removed_envelope,
+        audio_filtered,
     )

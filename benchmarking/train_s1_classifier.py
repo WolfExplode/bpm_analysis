@@ -83,6 +83,7 @@ def export_model(model, path):
         ("left", "left"),
         ("right", "right"),
         ("value", "value"),
+        ("missing_left", "missing_go_to_left"),
     ):
         dtype = float if key in ("value", "threshold") else np.int32
         table = np.zeros((len(trees), width), dtype=dtype)
@@ -98,9 +99,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--output", type=Path, default=Path("pcg/engine/s1_classifier.npz"))
+    parser.add_argument("--frame-oof", type=Path, default=None,
+                        help="out-of-fold frame probabilities from train_frame_model (outputs/frame_model/oof.npz); "
+                             "without it the frame-model features are left missing")
     args = parser.parse_args()
     paths = sorted(args.root.rglob("*_manual_state_se*.csv"))
     reserved = held_out(paths)
+    frame_oof = {}
+    if args.frame_oof is not None:
+        with np.load(args.frame_oof) as data:
+            frame_oof = {str(name): data[f"p{i}"] for i, name in enumerate(data["names"])}
     features, labels, weights = [], [], []
     for path in paths:
         if path in reserved:
@@ -126,7 +134,9 @@ def main():
         if len(raw) < 4:
             continue
         times = raw / result.sample_rate
-        x = sound_features(raw, result.algorithm_envelope, result.sample_rate, first)
+        if args.frame_oof is not None and str(path) not in frame_oof:
+            raise ValueError(f"No out-of-fold frame probabilities for {path}")
+        x = sound_features(raw, result.algorithm_envelope, result.sample_rate, first, frame_oof.get(str(path)))
         valid = (times >= min(s[0] for s in spans)) & (times <= max(s[1] for s in spans))
         for a, b, kind in spans:
             if kind == "noisy":

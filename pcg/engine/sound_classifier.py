@@ -7,6 +7,7 @@ import numpy as np
 from scipy.ndimage import median_filter
 from scipy.special import expit
 
+from .frame_model import peak_features
 from .peak_utils import PeakType
 
 
@@ -55,8 +56,12 @@ def _rhythm_features(times, level, incumbent, shape):
     return features
 
 
-def sound_features(peaks, envelope, sample_rate, first_sounds):
-    """One feature row per chronological candidate, using seconds and relative amplitudes."""
+def sound_features(peaks, envelope, sample_rate, first_sounds, frame_probs=None):
+    """One feature row per chronological candidate, using seconds and relative amplitudes.
+
+    The last columns are frame-model evidence (see frame_model.peak_features); they are NaN
+    when no frame probabilities are given, and the trees route NaN by their learned default.
+    """
     peaks = np.asarray(peaks, dtype=np.int64)
     signal = np.asarray(envelope)
     times = peaks / float(sample_rate)
@@ -86,6 +91,7 @@ def sound_features(peaks, envelope, sample_rate, first_sounds):
         shape.append(np.log((signal[pos] + floor) / (amplitude + floor)))
     features.extend(shape)
     features.extend(_rhythm_features(times, level, incumbent, np.column_stack(shape)))
+    features.extend(peak_features(times, frame_probs).T)
     return np.column_stack(features)
 
 
@@ -95,17 +101,21 @@ def _model():
         return {name: data[name] for name in data.files}
 
 
-def classify_sounds(peaks, envelope, sample_rate, first_sounds):
+def classify_sounds(peaks, envelope, sample_rate, first_sounds, frame_probs=None):
     """Predict S1 log odds with the trained additive ensemble of shallow trees."""
-    features = sound_features(peaks, envelope, sample_rate, first_sounds)
+    features = sound_features(peaks, envelope, sample_rate, first_sounds, frame_probs)
     model = _model()
     rows = np.arange(len(peaks))
     scores = np.full(len(peaks), model["bias"].item())
+    missing_left = model.get("missing_left")
     for tree in range(len(model["feature"])):
         node = np.zeros(len(peaks), dtype=np.intp)
         for _ in range(model["depth"].item()):
             feature = model["feature"][tree, node]
-            left = features[rows, np.maximum(feature, 0)] <= model["threshold"][tree, node]
+            value = features[rows, np.maximum(feature, 0)]
+            left = value <= model["threshold"][tree, node]
+            if missing_left is not None:
+                left = np.where(np.isnan(value), missing_left[tree, node].astype(bool), left)
             child = np.where(left, model["left"][tree, node], model["right"][tree, node])
             node = np.where(feature < 0, node, child)
         scores += model["value"][tree, node]
@@ -162,12 +172,12 @@ def _decode_cycles(times, scores):
     return selected
 
 
-def refine_s1_candidates(raw_peaks, envelope, sample_rate, first_sounds, pairs):
+def refine_s1_candidates(raw_peaks, envelope, sample_rate, first_sounds, pairs, frame_probs=None):
     """Choose cycle anchors and retain observed S2s inside the newly selected cycles."""
     peaks = np.unique(raw_peaks).astype(np.intp)
     if len(peaks) < 4:
         return None
-    scores = classify_sounds(peaks, envelope, sample_rate, first_sounds)
+    scores = classify_sounds(peaks, envelope, sample_rate, first_sounds, frame_probs)
     selected = peaks[_decode_cycles(peaks / float(sample_rate), scores)]
     if len(selected) < 2:
         return None
@@ -189,10 +199,11 @@ def refine_s1_candidates(raw_peaks, envelope, sample_rate, first_sounds, pairs):
     return selected, new_pairs, peaks, expit(scores)
 
 
-def apply_s1_classifier(raw_peaks, envelope, sample_rate, first_sounds, analysis_data):
+def apply_s1_classifier(raw_peaks, envelope, sample_rate, first_sounds, analysis_data, frame_probs=None):
     """Update Pass 2 peak markers, scores and cycle seeds from the same decision."""
     refined = refine_s1_candidates(
-        raw_peaks, envelope, sample_rate, first_sounds, analysis_data.get("s1_s2_pairs") or []
+        raw_peaks, envelope, sample_rate, first_sounds, analysis_data.get("s1_s2_pairs") or [],
+        frame_probs,
     )
     if refined is None:
         return first_sounds

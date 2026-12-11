@@ -141,9 +141,24 @@ envelope shape and timing with sounds one and two cycles away. A sequence decode
 combines those scores with changes in beat interval to select S1 peaks, and can
 restart after a gap. Setting the engine parameter
 `enable_s1_classifier` to false selects the previous timing-based phase logic.
-To reproduce the weights with scikit-learn 1.7.2, run
-`python -m benchmarking.train_s1_classifier inputs`. The trainer reserves
-whole recordings within each difficulty level before fitting.
+The trainer reserves whole recordings within each difficulty level before fitting.
+The shipped weights were trained with scikit-learn 1.8.0 and PyTorch 2.11 using the
+two commands below.
+
+The classifier also reads a frame model: a small convolutional network that labels
+every 10 ms of the band-passed audio as S1, S2 or neither from its 25–295 Hz
+spectrum. It adds how each candidate sounds to the envelope and rhythm evidence, and
+its S1 and S2 probabilities appear as traces in the workspace. The engine runs it with
+NumPy (`pcg/engine/frame_model.npz`); training needs PyTorch, preferably with CUDA:
+```bash
+python -m benchmarking.train_frame_model inputs
+python -m benchmarking.train_s1_classifier inputs --frame-oof outputs/frame_model/oof.npz
+```
+The first command never trains on the classifier's reserved recordings. It splits the
+rest into folds by uploader or series, so the out-of-fold probabilities the classifier
+is trained on come from a model that never heard that source. Retrain both together:
+without the frame model file the frame features are missing and the trees send them
+down an untrained default branch.
 
 **Invariant gate** — `python benchmarking/state_invariants.py` (no ground truth needed; see
 [debug_helpers/README.md](debug_helpers/README.md)).
