@@ -78,6 +78,9 @@ class AnalysisData(TypedDict, total=False):
     """Per-peak classification result dict. Keys are sample indices (int). Values are
     dicts with keys: label (str), confidence (float), s1_prominence, s2_prominence, etc."""
 
+    s1_classifier_applied: bool
+    """Pass 2 selected cycle anchors with the trained sound classifier."""
+
     s1_s2_pairs: list
     """Accepted S1→S2 (systole) pairs from Pass 2. Each element is a named-tuple or dict
     with s1_idx, s2_idx, confidence, interval_sec, and related diagnostics."""

@@ -26,6 +26,7 @@ from .noise_segments import compute_noise_event_segments
 from .config import param, validate_params
 from .time_utils import dense_time_grid, rasterize_timeseries_linear, STANDARD_DT_SEC
 from .classifier import PeakClassifier
+from .sound_classifier import apply_s1_classifier
 from .hrv import (
     calculate_bpm_series,
     calculate_bpm_series_from_s1_state_labels,
@@ -500,6 +501,9 @@ def _run_algorithm_pass(
             pass1_bpm_prior=pass1_bpm_prior,
         )
         s1_peaks, all_raw_peaks, analysis_data = classifier.classify_peaks()
+        if param(params, "enable_s1_classifier"):
+            s1_peaks = apply_s1_classifier(all_raw_peaks, algorithm_envelope, sample_rate,
+                                           s1_peaks, analysis_data)
         _attach_envelopes(analysis_data, envelopes)
 
         # Pass 2 metrics are optional: callers want them for pass 2 output / as the
@@ -510,6 +514,7 @@ def _run_algorithm_pass(
             metrics_pass2 = _calculate_metrics_from_peaks(s1_peaks, sample_rate, params)
             # Fired before Pass 3 mutates analysis_data, so observers see the Pass 2 state.
             _emit(STAGE_PASS2, {
+                "s1_peaks": s1_peaks,
                 "all_raw_peaks": all_raw_peaks,
                 "analysis_data": analysis_data,
                 "metrics": metrics_pass2,

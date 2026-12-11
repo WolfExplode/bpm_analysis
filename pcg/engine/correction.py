@@ -2024,6 +2024,15 @@ def _pass3_apply_peaks_labeling_in_large_gaps(
             prominence_quantile=q_ins,
             dynamic_noise_floor_series=analysis_data.get("dynamic_noise_floor_series"),
         )
+        # A long pause can have regularly spaced background peaks after the
+        # local noise floor falls. Compare their level to both bordering beats
+        # before allowing the sensitive pass to rebuild a sequence from them.
+        left_anchor = src_meta.get("s1")
+        if (analysis_data.get("s1_classifier_applied") and pkins is not None and len(pkins)
+                and left_anchor is not None and 0 <= left_anchor < lo and s1_right < len(audio_envelope)):
+            quieter_anchor = min(audio_envelope[int(left_anchor)], audio_envelope[s1_right])
+            if np.median(audio_envelope[pkins]) < 0.1 * quieter_anchor:
+                pkins = None
         if pkins is None or len(pkins) == 0:
             bd = _pass3_remove_boundaries_overlapping_span(bd, lo, hi)
             if prefix_seg is not None and prefix_seg[1] > prefix_seg[0]:
@@ -2755,6 +2764,14 @@ def run_pass3_correction(
         s1_list, _pairs, lt_pass3, fallback_bpm, sample_rate, params, n_samples,
     )
     _pair_set = {int(s1) for s1, _ in _pairs}
+    learned_phase = bool(analysis_data.get("s1_classifier_applied"))
+    if learned_phase:
+        # An estimated S2 needs space for diastole before the next measured S1.
+        min_diastole = round(float(param(params, "min_diastole_sec")) * sample_rate)
+        for j, (start, end) in enumerate(zip(s1_list, s1_list[1:])):
+            if start not in _pair_set:
+                reserve = min(min_diastole, (end - start) // 2)
+                s2_seed[j] = min(s2_seed[j], end - reserve)
     logging.info(
         "Pass 3 Step 1: seeded %d beats from Pass 2 pairs (%d paired, %d BPM fallback).",
         len(s1_list),
@@ -2850,6 +2867,17 @@ def run_pass3_correction(
             use_transient_detection=True,
         )
 
+        if learned_phase:
+            # The transient windows are independently measured. Limit facing edges
+            # at the midpoint so adjacent sounds retain distinct intervening states.
+            if i:
+                s1_start = max(s1_start, (s2_events[i - 1] + s1) // 2 + 1)
+            midpoint = (s1 + s2) // 2
+            s1_end = min(s1_end, max(s1 + 1, midpoint))
+            s2_start = max(s2_start, min(s2, midpoint + 1))
+            if not is_last:
+                s2_end = min(s2_end, max(s2 + 1, (s2 + s1_next) // 2))
+
         _t_s1_r = s1 / _sr_f
         _bpm_r = _bpm_at_time(_t_s1_r, lt_pass3, fallback_bpm)
         _ivs_r  = calculate_bpm_intervals(_bpm_r, params)
@@ -2912,14 +2940,15 @@ def run_pass3_correction(
     # Runs early — before noise repair / gap fill / snap can move any geometry — so
     # the decision observes fixed evidence, not its own pipeline's mutated output.
     # Replaces the two former post-hoc swap stages.
-    try:
-        state_labels, state_boundaries, _n_phase = _pass3_decide_phase(
-            state_labels, state_boundaries, sample_rate, params,
-        )
-        if _n_phase:
-            corrections.append({"type": "phase_decision", "changed": int(_n_phase)})
-    except Exception:
-        logging.debug("Pass 3: phase decision failed", exc_info=True)
+    if not learned_phase:
+        try:
+            state_labels, state_boundaries, _n_phase = _pass3_decide_phase(
+                state_labels, state_boundaries, sample_rate, params,
+            )
+            if _n_phase:
+                corrections.append({"type": "phase_decision", "changed": int(_n_phase)})
+        except Exception:
+            logging.debug("Pass 3: phase decision failed", exc_info=True)
 
     # Diastole and S2 were painted up to s1_next (the next peak), but the next S1
     # starts before its peak; state_labels (last write wins) already gives those

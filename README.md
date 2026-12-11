@@ -135,6 +135,16 @@ states against the Annotation, reporting `phase_flip` / `miss` / `extra` per fil
 python benchmarking/run_benchmark.py [input_dir] -j 4   # default: inputs/
 ```
 
+The native detector refines S1 candidates using a bundled gradient-boosted classifier
+trained on 53 recordings with manual state sequences. It compares each peak's
+envelope shape and timing with sounds one and two cycles away. A sequence decoder
+combines those scores with changes in beat interval to select S1 peaks, and can
+restart after a gap. Setting the engine parameter
+`enable_s1_classifier` to false selects the previous timing-based phase logic.
+To reproduce the weights with scikit-learn 1.7.2, run
+`python -m benchmarking.train_s1_classifier inputs`. The trainer reserves
+whole recordings within each difficulty level before fitting.
+
 **Invariant gate** — `python benchmarking/state_invariants.py` (no ground truth needed; see
 [debug_helpers/README.md](debug_helpers/README.md)).
 

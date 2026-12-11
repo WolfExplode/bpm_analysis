@@ -7,6 +7,7 @@
 import logging
 
 DEFAULT_PARAMS = {
+    "enable_s1_classifier": True,  # Refine native S1 anchors using sound shape and local rhythm.
     # =================================================================================
     # 1. General & Preprocessing Settings
     # Controls the initial loading and filtering of the audio.
