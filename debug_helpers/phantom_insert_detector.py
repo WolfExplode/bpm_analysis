@@ -1,6 +1,6 @@
 """
 Find *phantom* cardiac cycles: state segments the Pass-3 gap logic rebuilt
-(rebuild_source in gap_insert / gap_label_pass3 / noise_repair) over a span that
+(rebuild_source in gap_insert / noise_repair) over a span that
 has no actual acoustic heartbeat under it.
 
 The failure this targets: in irregular recordings with a dropped beat, the gap
@@ -41,7 +41,7 @@ from debug_helpers._common import (  # noqa: E402
     env_sample_rate, params, reconfigure_stdio, run_pipeline,
 )
 
-_REBUILD = ("gap_insert", "gap_label_pass3", "noise_repair")
+_REBUILD = ("gap_insert", "noise_repair")
 
 
 def _run(wav, run_params):

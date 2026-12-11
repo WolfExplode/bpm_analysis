@@ -226,7 +226,8 @@ DEFAULT_PARAMS = {
 
     # --- 6.2 Insert missing states in large gaps (state-level) ---
     "pass3_calculate_large_gaps": True, # Just for display, you need to also enable pass3_enable_gap_state_insert or pass3_enable_noise_repair
-    "pass3_enable_gap_state_insert": True,  # If True, long single-state spans can be cleared and rebuilt like noise repair (full-segment candidate + quiet trim).
+    "pass3_enable_gap_state_insert": False,  # (Evaluated, off: with the S1 classifier, synthetic beats in gaps added errors on every benchmark; see docs/benchmarks/pass3-ablation.md.) If True, long single-state spans are cleared and rebuilt like noise repair.
+    "pass3_gap_insert_max_sec": 6.0,  # Gap state insert fills only gaps up to this long (seconds).
 
     # --- 6.2.1 Large-gap peak recovery + anchor snapping ---
     # Reruns a more sensitive peak detector inside Pass 3 large-gap windows, then shifts
@@ -237,12 +238,6 @@ DEFAULT_PARAMS = {
     "pass3_gap_recovery_height_scale": 0.85,              # Multiply dynamic noise-floor threshold (if available).
     "pass3_gap_min_prom_to_noise_floor": 6.0,             # A gap only becomes fillable if its detected peaks' median prominence is >= this multiple of the LOCAL dynamic noise floor. Rejects isolated silent-pause ripple (~2x floor) while keeping faint-but-real beats (>=16x floor). 0 disables.
     "pass3_gap_snap_window_ms": 100.0,                     # Search radius (ms) around each synthetic S1/S2 center when snapping to a recovered peak.
-
-    # --- 6.2.2 Large diastole — Pass 2-style peak labeling then state fill (before noise / gap insert) ---
-    # When a diastole segment exceeds the threshold (wall time), mark it unknown, run the
-    # insensitive gap peak detector, classify those peaks like Pass 2 (S1/S2/noise), then paint states.
-    "pass3_enable_peaks_labeling_in_large_gaps": True,
-    "pass3_peaks_labeling_in_large_gaps_min_sec": 6.0,
 
     # --- 6.3 Final state timeline — envelope boundary paint ---
     "pass3_state_s1_window_ms": 120.0,          # Ceiling (ms) on how far transient edge detection may extend around each S1 peak.

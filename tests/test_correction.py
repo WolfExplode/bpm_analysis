@@ -201,13 +201,6 @@ def test_rebuild_fills_gap_without_sliver_s1(width):
     assert out[-1][2] == "diastole" and out[-1][1] == 100 + width
 
 
-def test_remove_boundaries_overlapping_span():
-    boundaries = [(0, 100, "S1", {}), (100, 200, "S2", {}), (200, 300, "S1", {})]
-    out = corr._pass3_remove_boundaries_overlapping_span(boundaries, lo=150, hi=250)
-    # middle and last overlap [150,250); first does not
-    assert out == [(0, 100, "S1", {})]
-
-
 def test_decide_phase_rekeys_meta_to_the_decided_cycles(monkeypatch):
     from pcg.engine.config import DEFAULT_PARAMS
     # Pass 2 painted: S1@10 S2@40 | S1@100 S2@130 | S1@190 (meta keyed by Pass 2's beats).

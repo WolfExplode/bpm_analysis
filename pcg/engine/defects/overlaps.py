@@ -20,7 +20,7 @@ Segment = Tuple[int, int, str, Dict[str, Any]]
 
 # rebuild_source values written by the three Pass 3 gap-fill paths. Any segment
 # carrying one of these was *painted into a gap*, not detected from the signal.
-GAP_REBUILD_SOURCES = frozenset({"gap_insert", "gap_label_pass3", "noise_repair"})
+GAP_REBUILD_SOURCES = frozenset({"gap_insert", "noise_repair"})
 
 
 def _norm(seg: Any) -> Optional[Tuple[int, int, str, Dict[str, Any]]]:

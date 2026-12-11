@@ -168,7 +168,7 @@ Exit code is `1` when any file has overlaps, else `0` (handy in CI / a guard tes
 Each record has `kind`:
 
 - **`gap_rebuild`** — at least one of the two overlapping spans carries a
-  `rebuild_source` of `gap_insert`, `gap_label_pass3`, or `noise_repair`, i.e. it
+  `rebuild_source` of `gap_insert` or `noise_repair`, i.e. it
   was *painted into a gap*. **This is the targeted bug** ("overlapping cardiac
   states during gap regions").
 - **`edge_paint`** — both spans are real detected segments whose painted edges
@@ -184,9 +184,8 @@ the dense `state_labels` array and the `state_boundaries` list.
   `STATE_UNKNOWN` run from `state_labels`, clips new segments to `[gap_lo, gap_hi)`,
   then **concatenates** `state_boundaries + new_segs` without trimming the old
   list (`combined = state_boundaries + new_segs`, ~line 2410).
-- The labeling path (`_pass3_apply_peaks_labeling_in_large_gaps`) *does* trim,
-  via `_pass3_remove_boundaries_overlapping_span(bd, lo, hi)` — so it is the
-  concat-without-trim paths (`noise_repair`, `gap_insert`) that leak overlaps.
+- Both gap-fill paths (`noise_repair`, `gap_insert`) concatenate without
+  trimming, so they are where overlaps leak.
 - The overlap shows up where a kept *real* neighbour segment's painted span
   (e.g. an S1 whose `s1_start` was expanded backward by edge painting) reaches
   into the just-filled gap window. The gap was derived from `state_labels`

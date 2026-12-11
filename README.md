@@ -174,7 +174,9 @@ The sequence decoder also reads the frame model directly. It adds the model's S1
 odds, capped at ±1, to each candidate's classifier score (`s1_frame_evidence_weight`,
 `s1_frame_evidence_clip`), and adds a candidate where the model finds an S1 that has no
 envelope peak (`s1_frame_candidate_threshold`). See
-[frame-evidence decoding](docs/benchmarks/frame-evidence-decoding.md).
+[frame-evidence decoding](docs/benchmarks/frame-evidence-decoding.md). Pass 3's gap state
+insert is off by default, because it added more false beats than real ones once the
+classifier chose the beats ([Pass 3 ablation](docs/benchmarks/pass3-ablation.md)).
 
 `benchmarking/run_benchmark.py` reports predicted S1s inside spans marked noisy, or
 in time no Annotation span covers, as unscored rather than as errors.

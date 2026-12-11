@@ -33,7 +33,6 @@ from .analysis_data_schema import AnalysisData
 import numpy as np
 import pandas as pd
 from scipy.signal import find_peaks, peak_prominences
-from .classifier import PeakClassifier
 from .confidence_engine import calculate_bpm_intervals
 from .hrv import median_mad_keep_mask_time_window, filter_interval_durations_by_limits
 from .config import param
@@ -1432,20 +1431,8 @@ def _pass3_decide_phase(
     return new_labels, nb, n_changed
 
 
-def _pass3_remove_boundaries_overlapping_span(
-    state_boundaries: List[Tuple], lo: int, hi: int,
-) -> List[Tuple]:
-    out: List[Tuple] = []
-    for seg in state_boundaries:
-        a0, a1 = int(seg[0]), int(seg[1])
-        if a0 < hi and a1 > lo:
-            continue
-        out.append(seg)
-    return out
-
-
 # ─────────────────────────────────────────────────────────────────────────────
-# Gap detection and filling — find, label, and rebuild long unknown spans
+# Gap detection and filling — find and rebuild long unknown spans
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _pass3_find_gap_windows(
@@ -1693,267 +1680,6 @@ def _pass3_find_gap_windows(
         })
 
     return result
-
-
-def _pass3_apply_peaks_labeling_in_large_gaps(
-    state_labels: np.ndarray,
-    state_boundaries: List[Tuple],
-    *,
-    gap_windows: List[Dict[str, Any]],
-    n_samples: int,
-    sample_rate: int,
-    params: Dict,
-    audio_envelope: np.ndarray,
-    analysis_data: Dict,
-    s1_list: List[int],
-    lt_pass3: Any,
-    fallback_bpm: float,
-    s1_s2_pairs: List,
-    corrections: List[Dict],
-    before_s2_by_s1: Dict,
-    before_s1next_by_s1: Dict,
-    s1_half: int,
-    s2_half: int,
-    edge_alpha: float,
-    edge_n_exp: float,
-    s1_min_half: int,
-    s1_max_half: int,
-    s2_min_half: int,
-    s2_max_half: int,
-) -> Tuple[np.ndarray, List[Tuple]]:
-    """
-    Pass 3 — for large gaps (> threshold) from the pre-computed gap_windows list, run
-    insensitive peaks + the same S1/S2/Noise labeling as Pass 2, then paint cardiac states
-    into the gap. Runs after noise repair, consuming shared gap windows.
-    """
-    if not bool(param(params, "pass3_enable_peaks_labeling_in_large_gaps")):
-        return state_labels, state_boundaries
-    if not gap_windows:
-        return state_labels, state_boundaries
-
-    min_sec = float(param(params, "pass3_peaks_labeling_in_large_gaps_min_sec"))
-    nf = analysis_data.get("dynamic_noise_floor_series")
-    tr = analysis_data.get("trough_indices")
-    if nf is None or tr is None or not isinstance(nf, pd.Series):
-        return state_labels, state_boundaries
-    tr_arr = np.asarray(tr, dtype=np.int64)
-    if tr_arr.size == 0:
-        return state_labels, state_boundaries
-
-    # Filter for gaps exceeding the large-gap threshold.
-    large_gaps = [
-        gw for gw in gap_windows
-        if float(gw.get("gap_region_duration_sec", 0.0)) > min_sec
-        and gw.get("s1_right") is not None
-    ]
-    if not large_gaps:
-        return state_labels, state_boundaries
-
-    large_gaps.sort(key=lambda g: int(g.get("start_sample", 0)))
-
-    # Mark all large-gap regions as STATE_UNKNOWN so state_boundaries no longer covers them.
-    for gw in large_gaps:
-        lo = int(gw["start_sample"])
-        hi = int(gw["end_sample"])
-        if hi > lo:
-            state_labels[lo:hi] = STATE_UNKNOWN
-
-    _sr_f = float(sample_rate)
-    _SHIFT_THRESH = int(0.020 * sample_rate)
-    s1_s2_pairs = s1_s2_pairs or []
-    _corrs_by_s1: Dict[int, List[Dict]] = {}
-    for _c in corrections:
-        _ck = _c.get("s1") if _c.get("s1") is not None else _c.get("s1_prev")
-        if _ck is not None:
-            _corrs_by_s1.setdefault(int(_ck), []).append(_c)
-    all_corr_sorted = sorted(
-        [(float(_c.get("s1", _c.get("s1_prev", 0))) / _sr_f, _c) for _c in corrections],
-        key=lambda x: x[0],
-    )
-    q_ins = float(param(params, "pass3_gap_recovery_peak_prominence_quantile_insensitive"))
-    bd: List[Tuple] = list(state_boundaries)
-
-    for gw in large_gaps:
-        lo = int(gw["start_sample"])
-        hi = int(gw["end_sample"])
-        s1_right = int(gw["s1_right"])  # safe: filtered above
-        src_lo = int(gw.get("source_seg_start", lo))
-        src_name = str(gw.get("segment_name", "diastole"))
-        src_meta = dict(gw.get("meta", {}))
-        if hi <= lo or s1_right <= lo:
-            continue
-
-        # Keep quiet-trimmed prefix from the original source segment so boundaries remain
-        # contiguous when labeling starts at trimmed `lo` (common for diastole).
-        prefix_seg: Optional[Tuple] = None
-        if src_lo < lo:
-            prefix_meta = dict(src_meta)
-            if "reasoning" in prefix_meta and isinstance(prefix_meta["reasoning"], dict):
-                _r = dict(prefix_meta["reasoning"])
-                _r["measured_ms"] = round((lo - src_lo) / _sr_f * 1000.0)
-                prefix_meta["reasoning"] = _r
-            if src_name == "diastole" and "s1_next" in prefix_meta:
-                prefix_meta["s1_next"] = int(lo)
-            prefix_seg = (int(src_lo), int(lo), src_name, prefix_meta)
-
-        w = [{"start_sample": lo, "end_sample": hi}]
-        pkins = _detect_sensitive_peaks_in_large_gap_windows(
-            audio_envelope, sample_rate, w, params,
-            prominence_quantile=q_ins,
-            dynamic_noise_floor_series=analysis_data.get("dynamic_noise_floor_series"),
-        )
-        # A long pause can have regularly spaced background peaks after the
-        # local noise floor falls. Compare their level to both bordering beats
-        # before allowing the sensitive pass to rebuild a sequence from them.
-        left_anchor = src_meta.get("s1")
-        if (analysis_data.get("s1_classifier_applied") and pkins is not None and len(pkins)
-                and left_anchor is not None and 0 <= left_anchor < lo and s1_right < len(audio_envelope)):
-            quieter_anchor = min(audio_envelope[int(left_anchor)], audio_envelope[s1_right])
-            if np.median(audio_envelope[pkins]) < 0.1 * quieter_anchor:
-                pkins = None
-        if pkins is None or len(pkins) == 0:
-            bd = _pass3_remove_boundaries_overlapping_span(bd, lo, hi)
-            if prefix_seg is not None and prefix_seg[1] > prefix_seg[0]:
-                bd.append(prefix_seg)
-                _st_prefix = {
-                    "S1": STATE_S1, "systole": STATE_SYSTOLE, "S2": STATE_S2, "diastole": STATE_DIASTOLE,
-                }.get(src_name)
-                if _st_prefix is not None:
-                    state_labels[int(prefix_seg[0]):int(prefix_seg[1])] = _st_prefix
-            bd.append((lo, hi, "unknown", {"rebuild_source": "gap_label_pass3"}))
-            bd = sorted(bd, key=lambda s: s[0])
-            continue
-
-        def _bpm_callable(t_sec: float) -> float:
-            return _bpm_at_time(float(t_sec), lt_pass3, float(fallback_bpm))
-
-        cl = PeakClassifier(
-            audio_envelope,
-            sample_rate,
-            params,
-            float(fallback_bpm),
-            nf,
-            tr_arr,
-            None,
-            None,
-            pass1_bpm_prior=_bpm_callable,
-            raw_peaks_override=pkins,
-        )
-        cl._pass3_large_gap = True
-        cl.classify_peaks()
-
-        s2_by_s1 = {int(a): int(b) for a, b in cl._build_s1_s2_pairs()}
-
-        cand = sorted(
-            {
-                int(x) for x in cl.state.candidate_beats
-                if lo <= int(x) < min(hi, s1_right)
-            }
-        )
-        if not cand:
-            bd = _pass3_remove_boundaries_overlapping_span(bd, lo, hi)
-            if prefix_seg is not None and prefix_seg[1] > prefix_seg[0]:
-                bd.append(prefix_seg)
-                _st_prefix = {
-                    "S1": STATE_S1, "systole": STATE_SYSTOLE, "S2": STATE_S2, "diastole": STATE_DIASTOLE,
-                }.get(src_name)
-                if _st_prefix is not None:
-                    state_labels[int(prefix_seg[0]):int(prefix_seg[1])] = _st_prefix
-            bd.append((lo, hi, "unknown", {"rebuild_source": "gap_label_pass3"}))
-            bd = sorted(bd, key=lambda s: s[0])
-            continue
-
-        chain = [int(x) for x in cand if int(x) < s1_right]
-        if not chain:
-            bd = _pass3_remove_boundaries_overlapping_span(bd, lo, hi)
-            if prefix_seg is not None and prefix_seg[1] > prefix_seg[0]:
-                bd.append(prefix_seg)
-                _st_prefix = {
-                    "S1": STATE_S1, "systole": STATE_SYSTOLE, "S2": STATE_S2, "diastole": STATE_DIASTOLE,
-                }.get(src_name)
-                if _st_prefix is not None:
-                    state_labels[int(prefix_seg[0]):int(prefix_seg[1])] = _st_prefix
-            bd.append((lo, hi, "unknown", {"rebuild_source": "gap_label_pass3"}))
-            bd = sorted(bd, key=lambda s: s[0])
-            continue
-        chain.append(s1_right)
-
-        bd = _pass3_remove_boundaries_overlapping_span(bd, lo, hi)
-        if prefix_seg is not None and prefix_seg[1] > prefix_seg[0]:
-            bd.append(prefix_seg)
-            _st_prefix = {
-                "S1": STATE_S1, "systole": STATE_SYSTOLE, "S2": STATE_S2, "diastole": STATE_DIASTOLE,
-            }.get(src_name)
-            if _st_prefix is not None:
-                state_labels[int(prefix_seg[0]):int(prefix_seg[1])] = _st_prefix
-        new_segs: List[Tuple] = []
-        for j in range(len(chain) - 1):
-            s1 = chain[j]
-            s1_next = chain[j + 1]
-            if s1_next <= s1:
-                continue
-            t_s1 = s1 / _sr_f
-            bpm = _bpm_at_time(t_s1, lt_pass3, float(fallback_bpm))
-            ivs = calculate_bpm_intervals(bpm, params)
-            _cascade: Optional[Dict] = None
-            for _ct, _cc in all_corr_sorted:
-                if _ct >= t_s1 - 0.010:
-                    break
-                if _cc not in _corrs_by_s1.get(s1, []):
-                    _cascade = _cc
-            s2g = s2_by_s1.get(s1)
-            if s2g is None:
-                s2_pred = int(round(s1 + float(ivs.get("s1_s2_nominal", 0.30)) * _sr_f))
-                s2g = int(max(s1 + 1, min(s2_pred, s1_next - 1)))
-            else:
-                s2g = int(max(s1 + 1, min(int(s2g), s1_next - 1)))
-
-            s1_start, s1_end, s2_start, s2_end = _paint_state_boundaries(
-                s1, s2g, s1_next, s1_half, s2_half, n_samples,
-                audio_envelope=audio_envelope,
-                edge_alpha=edge_alpha, edge_n_exp=edge_n_exp,
-                min_s1_half=s1_min_half, max_s1_half=s1_max_half,
-                min_s2_half=s2_min_half, max_s2_half=s2_max_half,
-                use_transient_detection=True,
-            )
-            if j == 0 and s1_start > lo:
-                _rs_p = {
-                    "s1": s1, "s2": s2g, "s1_next": s1,
-                    "rebuild_source": "gap_label_pass3",
-                }
-                new_segs.append(
-                    (lo, min(s1_start, n_samples), "diastole", _rs_p),
-                )
-                if min(s1_start, n_samples) > lo:
-                    state_labels[lo:min(s1_start, n_samples)] = STATE_DIASTOLE
-            _reasoning = _build_reasoning_payload(
-                s1, s1_start, s1_end, s2g, s2_start, s2_end, s1_next,
-                ivs, _corrs_by_s1.get(s1, []), _cascade,
-                before_s2_by_s1.get(s1), before_s1next_by_s1.get(s1),
-                _sr_f, _SHIFT_THRESH,
-                hover_debug_geometry=True, hover_s1_s2_pairs=s1_s2_pairs, hover_s1_half=s1_half, hover_s2_half=s2_half, hover_n_samples=n_samples,
-            )
-            _st_code = {
-                "S1": STATE_S1, "systole": STATE_SYSTOLE, "S2": STATE_S2, "diastole": STATE_DIASTOLE,
-            }
-            for ph in (
-                (s1_start, s1_end, "S1", {"s1": s1, "reasoning": _reasoning["S1"], "rebuild_source": "gap_label_pass3"}),
-                (s1_end, s2_start, "systole", {"s1": s1, "s2": s2g, "reasoning": _reasoning["systole"], "rebuild_source": "gap_label_pass3"}),
-                (s2_start, s2_end, "S2", {"s1": s1, "s2": s2g, "reasoning": _reasoning["S2"], "rebuild_source": "gap_label_pass3"}),
-                (s2_end, s1_next, "diastole", {
-                    "s1": s1, "s2": s2g, "s1_next": s1_next, "reasoning": _reasoning["diastole"], "rebuild_source": "gap_label_pass3",
-                }),
-            ):
-                a, b, nm, m = ph
-                if b > a:
-                    new_segs.append((a, b, nm, m))
-                    c0 = _st_code.get(nm)
-                    if c0 is not None:
-                        state_labels[a:min(b, n_samples)] = c0
-        bd.extend(new_segs)
-        bd = _pass3_make_sequential(bd)
-
-    return state_labels, bd
 
 
 def _pass3_rebuild_unknown_runs(
@@ -2226,7 +1952,7 @@ def _pass3_insert_missing_states_in_large_gaps(
     Pass 3 Step 3 — Insert missing *states* in small-to-medium gaps (≤ threshold).
 
     Consumes pre-computed gap_windows from _pass3_find_gap_windows and filters for
-    windows whose gap_region_duration_sec is at or below pass3_peaks_labeling_in_large_gaps_min_sec.
+    windows whose gap_region_duration_sec is at or below pass3_gap_insert_max_sec.
     Marks those regions STATE_UNKNOWN then rebuilds via _pass3_rebuild_unknown_runs.
 
     When dry_run=True, only fills debug_windows_out; does not mutate state_labels or run rebuild.
@@ -2249,7 +1975,7 @@ def _pass3_insert_missing_states_in_large_gaps(
         return state_labels, state_boundaries
 
     SR = float(sample_rate)
-    _gap_insert_max_sec = float(param(params, "pass3_peaks_labeling_in_large_gaps_min_sec"))
+    _gap_insert_max_sec = float(param(params, "pass3_gap_insert_max_sec"))
     if not np.isfinite(_gap_insert_max_sec) or _gap_insert_max_sec <= 0:
         _gap_insert_max_sec = 10.0
 
@@ -2825,13 +2551,12 @@ def run_pass3_correction(
         )
         logging.info("Pass 3 rebuild: %d rebuilt beat(s) in noise gap(s).", _n_rebuilt)
 
-    # ── Gap logic: detect windows once, then route to labeling (>threshold) and insert (≤threshold) ──
+    # ── Gap logic: detect windows once, then insert states in gaps up to the threshold ──
     # _pass3_find_gap_windows runs once on post-repair boundaries and is the canonical source
-    # for both paths. BPM prior raster was already computed unconditionally above.
-    _lg_label_on = bool(param(params, "pass3_enable_peaks_labeling_in_large_gaps"))
+    # for the insert and the display. BPM prior raster was already computed unconditionally above.
     _gap_peak_apply = bool(param(params, "pass3_enable_gap_snap_to_peaks"))
 
-    if _gap_calc or _gap_apply or _lg_label_on:
+    if _gap_calc or _gap_apply:
         # Refresh measured rasters from post-repair boundaries.
         try:
             _ms_t_r, _ms_d_r, _md_t_r, _md_d_r = _compute_and_store_measured_phase_curves(
@@ -2879,34 +2604,6 @@ def run_pass3_correction(
             {int(p) for gw in _gap_windows for p in (gw.get("sensitive_peaks_samples") or [])}
         )
 
-        # ── Large-gap peaks labeling (> threshold) ────────────────────────────
-        if _lg_label_on:
-            state_labels, state_boundaries = _pass3_apply_peaks_labeling_in_large_gaps(
-                state_labels,
-                state_boundaries,
-                gap_windows=_gap_windows,
-                n_samples=n_samples,
-                sample_rate=sample_rate,
-                params=params,
-                audio_envelope=audio_envelope,
-                analysis_data=analysis_data,
-                s1_list=s1_list,
-                lt_pass3=lt_pass3,
-                fallback_bpm=fallback_bpm,
-                s1_s2_pairs=_pairs,
-                corrections=corrections,
-                before_s2_by_s1=_before_s2_by_s1,
-                before_s1next_by_s1=_before_s1next_by_s1,
-                s1_half=s1_half,
-                s2_half=s2_half,
-                edge_alpha=edge_alpha,
-                edge_n_exp=edge_n_exp,
-                s1_min_half=s1_min_half,
-                s1_max_half=s1_max_half,
-                s2_min_half=s2_min_half,
-                s2_max_half=s2_max_half,
-            )
-
         # ── Regular gap state insert (≤ threshold) ────────────────────────────
         _gap_debug: List[Dict[str, Any]] = []
         state_labels, state_boundaries = _pass3_insert_missing_states_in_large_gaps(
@@ -2929,7 +2626,7 @@ def run_pass3_correction(
         # ── Recovered peaks for HTML strip (all gap windows) ──────────────────
         gap_wins_for_peaks = analysis_data.get("pass3_large_gap_windows_samples") or []
         want_peak_detect = len(gap_wins_for_peaks) > 0 and (
-            _gap_calc or (_gap_apply and _gap_peak_apply) or _lg_label_on
+            _gap_calc or (_gap_apply and _gap_peak_apply)
         )
         if not want_peak_detect:
             analysis_data["pass3_large_gap_recovered_peaks_insensitive"] = []
@@ -2979,8 +2676,7 @@ def run_pass3_correction(
     else:
         logging.info(
             "Pass 3: large-gap scan and insert disabled "
-            "(pass3_calculate_large_gaps=False, pass3_enable_gap_state_insert=False, "
-            "pass3_enable_peaks_labeling_in_large_gaps=False).",
+            "(pass3_calculate_large_gaps=False, pass3_enable_gap_state_insert=False).",
         )
 
     # ── Derive peaks_out from state sequence (canonical source of truth) ──────
