@@ -36,7 +36,7 @@ HELP = """\
 <tr><td><b>A</b></td><td>replace the loop region with the algorithm's output</td></tr>
 <tr><td><b>] / [</b></td><td>next / previous Defect or Disagreement (panel filter applies)</td></tr>
 <tr><td><b>Ctrl+Z / Ctrl+Shift+Z</b></td><td>undo / redo</td></tr>
-<tr><td><b>Ctrl+S</b></td><td>save Annotation (protected folders: Save As, starting in Downloads)</td></tr>
+<tr><td><b>Ctrl+S</b></td><td>save Annotation (protected folders: Save As opens in the last label folder)</td></tr>
 <tr><td><b>Ctrl+R</b></td><td>re-run the engine (fresh process — picks up code edits)</td></tr>
 <tr><td><b>Ctrl+Shift+R</b></td><td>re-detect and re-label the selected range with Springer or Native; undoable</td></tr>
 <tr><td><b>Ctrl+Shift+E</b></td><td>export dialog: BPM CSV, BPM/time graph, window text</td></tr>
@@ -111,7 +111,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def edit_protected_folders(self) -> None:
         text, ok = QtWidgets.QInputDialog.getMultiLineText(
             self, "Protected folders",
-            "Annotations for recordings inside these folders are saved via Save As (starting in Downloads).\n"
+            "For recordings in these folders, Save As opens in the last folder used to save or open labels.\n"
             "One folder per line:", "\n".join(self.settings.protected_folders))
         if ok:
             self.settings.protected_folders = [ln.strip() for ln in text.splitlines() if ln.strip()]

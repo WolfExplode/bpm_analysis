@@ -7,7 +7,7 @@ import numpy as np
 from scipy.ndimage import median_filter
 from scipy.special import expit
 
-from .frame_model import FRAME_RATE, peak_features, s1_frame_peaks
+from .frame_model import FRAME_RATE, peak_features, recording_evidence, s1_frame_peaks
 from .peak_utils import PeakType
 
 
@@ -193,7 +193,8 @@ def frame_candidates(peaks, envelope, sample_rate, frame_probs, threshold):
 
 
 def refine_s1_candidates(raw_peaks, envelope, sample_rate, first_sounds, pairs, frame_probs=None,
-                         candidate_threshold=1.0, evidence_weight=0.0, evidence_clip=np.inf):
+                         candidate_threshold=1.0, evidence_weight=0.0, evidence_clip=np.inf,
+                         frame_spectra=None):
     """Choose cycle anchors and retain observed S2s inside the newly selected cycles.
 
     candidate_threshold < 1 adds frame-model S1s that have no envelope candidate;
@@ -210,7 +211,10 @@ def refine_s1_candidates(raw_peaks, envelope, sample_rate, first_sounds, pairs, 
     if frame_probs is not None and evidence_weight:
         s1 = np.clip(peak_features(peaks / float(sample_rate), frame_probs)[:, 0], 1e-3, 1 - 1e-3)
         scores = scores + evidence_weight * np.clip(np.log(s1 / (1 - s1)), -evidence_clip, evidence_clip)
-    selected = peaks[_decode_cycles(peaks / float(sample_rate), scores)]
+    times = peaks / float(sample_rate)
+    if frame_spectra is not None and frame_probs is not None:
+        scores = scores + recording_evidence(times, frame_spectra, frame_probs)
+    selected = peaks[_decode_cycles(times, scores)]
     if len(selected) < 2:
         return None
     # When a cycle changes phase, its former S1 can now be its S2.
@@ -232,11 +236,12 @@ def refine_s1_candidates(raw_peaks, envelope, sample_rate, first_sounds, pairs, 
 
 
 def apply_s1_classifier(raw_peaks, envelope, sample_rate, first_sounds, analysis_data, frame_probs=None,
-                        candidate_threshold=1.0, evidence_weight=0.0, evidence_clip=np.inf):
+                        candidate_threshold=1.0, evidence_weight=0.0, evidence_clip=np.inf,
+                        frame_spectra=None):
     """Update Pass 2 peak markers, scores and cycle seeds from the same decision."""
     refined = refine_s1_candidates(
         raw_peaks, envelope, sample_rate, first_sounds, analysis_data.get("s1_s2_pairs") or [],
-        frame_probs, candidate_threshold, evidence_weight, evidence_clip,
+        frame_probs, candidate_threshold, evidence_weight, evidence_clip, frame_spectra,
     )
     if refined is None:
         return first_sounds

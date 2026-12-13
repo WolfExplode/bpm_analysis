@@ -1,6 +1,36 @@
 import numpy as np
 
 from pcg.engine import sound_classifier
+from pcg.engine.frame_model import recording_evidence
+
+
+def test_recording_templates_and_learned_delay():
+    first = np.arange(20, 620, 100)
+    features = np.zeros((700, 2))
+    probs = np.zeros((700, 3))
+    probs[first, 1] = 1
+    times = np.array([0.2, 0.45, 6.2, 6.35])
+    np.testing.assert_array_equal(recording_evidence(times, features, probs), 0)
+    for start in first:
+        features[start - 2:start + 3, 0] = 2
+        features[start + 23:start + 28, 1] = 2
+    probs[first + 25, 2] = 1
+    probs[645, 2] = 1
+    scores = recording_evidence(times, features, probs)
+    assert scores[0] > 0 > scores[1]
+    # The last two candidates sound identical. Only the first precedes S2 by 250 ms.
+    assert scores[2] > scores[3]
+    assert np.max(np.abs(scores)) <= 1
+
+
+def test_variable_tempo_disables_global_delay_template():
+    first = np.array([20, 120, 220, 280, 340, 400])
+    probs = np.zeros((500, 3))
+    probs[first, 1] = 1
+    probs[first + 25, 2] = 1
+    # Identical spectra leave timing as the only possible source of evidence.
+    scores = recording_evidence(first / 100, np.ones((500, 2)), probs)
+    np.testing.assert_array_equal(scores, 0)
 
 
 def test_refinement_rebuilds_pairs_after_phase_reversal(monkeypatch):

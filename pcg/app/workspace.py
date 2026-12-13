@@ -459,7 +459,23 @@ class Workspace(QtWidgets.QWidget):
         self.gain_editor.row.insertWidget(1, self.recovery_editor.add_btn)
         gain_row = QtWidgets.QHBoxLayout()
         gain_row.setContentsMargins(12, 0, 10, 0)
-        gain_row.addStretch()
+        self.annotation_badge = theme.badge()
+        self.annotation_dirty = theme.badge("Unsaved changes", "warning")
+        self.annotation_detail = QtWidgets.QLabel()
+        self.annotation_detail.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.annotation_detail.setProperty("tone", "secondary")
+        self.annotation_detail.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored,
+                                             QtWidgets.QSizePolicy.Policy.Preferred)
+        self.open_labels_btn = QtWidgets.QPushButton("Open labels…", clicked=self.open_annotation_file)
+        self.open_labels_btn.setToolTip("Open an Annotation (.annotation.json) for this recording")
+        self.save_labels_btn = KeyButton("Save labels", "Ctrl S", clicked=self.save_annotation)
+        gain_row.setSpacing(8)
+        gain_row.addWidget(self.annotation_badge)
+        gain_row.addWidget(self.annotation_dirty)
+        gain_row.addWidget(self.open_labels_btn)
+        gain_row.addWidget(self.save_labels_btn)
+        gain_row.addWidget(self.annotation_detail, 1)
+        self._update_annotation_status()
         gain_row.addWidget(self.gain_editor)
         header_layout.insertLayout(0, gain_row)
 
@@ -860,6 +876,8 @@ class Workspace(QtWidgets.QWidget):
         self._metas = {}
         self._styles = {}
         self.doc = None
+        self._update_annotation_status()
+        self._emit_title()
         self.selected = None
         self.region = None
         self.name_label.setText(Path(self.path).name)
@@ -902,6 +920,34 @@ class Workspace(QtWidgets.QWidget):
         self.doc = doc
         doc.changed.connect(self._on_doc_changed)
         self.selected = None
+        self._update_annotation_status()
+
+    def _update_annotation_status(self) -> None:
+        doc = self.doc
+        self.open_labels_btn.setEnabled(doc is not None)
+        self.save_labels_btn.setEnabled(doc is not None)
+        self.annotation_dirty.setVisible(doc is not None and doc.dirty)
+        if doc is None:
+            text, tone = "Labels unavailable", "muted"
+            detail = tip = "Waiting for analysis" if self.path else "Open a recording to view labels"
+        elif doc.draft:
+            text, tone = ("Edited draft" if doc.dirty else "Analysis draft"), "info"
+            detail = tip = "No label file loaded · Review the Annotation row, then save your labels"
+        else:
+            count = len(doc.spans)
+            text, tone = ("Labels loaded", "success") if count else ("Empty annotation", "warning")
+            source = doc.path.name if doc.path else "Annotation"
+            detail = f"{count:,} {'label' if count == 1 else 'labels'} · {source}"
+            tip = str(doc.path) if doc.path else detail
+        badge = self.annotation_badge
+        badge.setText(text)
+        if badge.property("badge") != tone:
+            badge.setProperty("badge", tone)
+            badge.style().unpolish(badge)
+            badge.style().polish(badge)
+        badge.setToolTip(tip)
+        self.annotation_detail.setText(detail)
+        self.annotation_detail.setToolTip(tip)
 
     def open_annotation_file(self) -> None:
         if self.analysis is None or not self.maybe_close():
@@ -910,7 +956,13 @@ class Workspace(QtWidgets.QWidget):
                                                         f"Annotations (*{an.SUFFIX});;JSON (*.json)")
         if not path:
             return
-        ann = an.load(path)
+        try:
+            ann = an.load(path)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            QtWidgets.QMessageBox.warning(
+                self, "Could not open labels",
+                f"Could not read {Path(path).name} as an Annotation. Your current labels are unchanged.\n\n{exc}")
+            return
         if ann.fingerprint != self.fingerprint:
             r = QtWidgets.QMessageBox.warning(
                 self, "Different recording",
@@ -919,7 +971,9 @@ class Workspace(QtWidgets.QWidget):
             if r != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
             ann = an.Annotation(self.fingerprint, ann.duration_sec, ann.filename_hint, ann.spans)
-        self._set_doc(AnnotationDoc(ann, Path(path), draft=False))
+        target = Path(path)
+        self._set_doc(AnnotationDoc(ann, target, draft=False))
+        self.settings.last_annotation_folder = target.parent
         self._on_doc_changed()
 
     def _load_audio(self) -> None:
@@ -1795,6 +1849,7 @@ class Workspace(QtWidgets.QWidget):
             self.doc.redo()
 
     def _on_doc_changed(self) -> None:
+        self._update_annotation_status()
         if self.doc is None or self.analysis is None:
             return
         self.disagreements = an.disagreements(self.doc.spans, self.algo_spans)
@@ -1830,7 +1885,8 @@ class Workspace(QtWidgets.QWidget):
         protected = recording.is_inside(self.path, self.settings.protected_folders)
         target = self.doc.path
         if protected:
-            start = downloads_dir() / an.sidecar_path(self.path).name
+            folder = self.settings.last_annotation_folder or downloads_dir()
+            start = folder / an.sidecar_path(self.path).name
             path, _ = QtWidgets.QFileDialog.getSaveFileName(
                 self, "Save Annotation (recording is in a protected folder)", str(start),
                 f"Annotations (*{an.SUFFIX})")
@@ -1839,7 +1895,8 @@ class Workspace(QtWidgets.QWidget):
             target = Path(path)
         elif target is None:
             target = an.sidecar_path(self.path)
-        self.doc.save_to(Path(target))
+        self.doc.save_to(target)
+        self.settings.last_annotation_folder = target.parent
         self.status.setText(f"Saved {target}")
         return True
 

@@ -200,7 +200,7 @@ no parameter editor.
   fingerprint (same folder, any name); other locations via "Open Annotation…".
 - **Saved = complete and trusted in full**, frozen; re-analysis never changes it.
 - **Protected folders** (configurable, default `inputs/`): saving an Annotation for a
-  Recording inside one opens a Save As dialog starting in Downloads.
+  Recording inside one opens Save As in the last folder used to save or open labels, with Downloads as the fallback.
 - **Starting:** a Recording with no Annotation opens a draft seeded from the Analysis's
   S1/S2 states (overlaps clipped at the midpoint and marked). The draft lives in memory
   until the first Ctrl+S; unsaved changes are indicated in the title.

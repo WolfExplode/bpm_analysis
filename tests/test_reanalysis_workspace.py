@@ -48,6 +48,90 @@ def result():
     return RangeResult(1, 2, 0, 10, "springer", (an.Span("S1", 1.5, 1.6, an.ORIGIN_ALGORITHM),))
 
 
+def test_label_status_tracks_draft_save_and_reopen(workspace, tmp_path):
+    ws = workspace
+    ws.fingerprint = "fp"
+    ws._set_doc(AnnotationDoc(ws.doc.ann, None, draft=True))
+    assert ws.annotation_badge.text() == "Analysis draft"
+    assert "No label file loaded" in ws.annotation_detail.text()
+    ws.doc.apply(lambda spans: spans[:-1])
+    assert ws.annotation_badge.text() == "Edited draft"
+    assert not ws.annotation_dirty.isHidden()
+    ws.doc.undo()
+    assert ws.annotation_dirty.isHidden()
+    ws.save_labels_btn.click()
+    path = tmp_path / "recording.annotation.json"
+    assert path.is_file()
+    assert ws.annotation_badge.text() == "Labels loaded"
+    assert ws.annotation_dirty.isHidden()
+    ws._open_annotation_for_recording()
+    assert ws.annotation_detail.text() == f"3 labels · {path.name}"
+    assert ws.annotation_badge.toolTip() == str(path)
+    ws.doc.apply(lambda spans: ())
+    assert ws.annotation_badge.text() == "Empty annotation"
+    assert not ws.annotation_dirty.isHidden()
+    ws.doc.undo()
+    assert ws.annotation_badge.text() == "Labels loaded"
+    assert ws.annotation_dirty.isHidden()
+
+
+def test_invalid_label_file_keeps_current_labels(workspace, tmp_path, monkeypatch):
+    path = tmp_path / "bad.json"
+    path.write_text("{}", encoding="utf-8")
+    original = workspace.doc
+    warnings = []
+    monkeypatch.setattr(workspace, "analysis", object())
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *args: (str(path), ""))
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    workspace.open_labels_btn.click()
+    assert workspace.doc is original
+    assert "bad.json" in warnings[0]
+    assert workspace.settings.last_annotation_folder is None
+
+
+def test_save_as_remembers_last_label_folder(workspace, tmp_path, monkeypatch):
+    workspace.settings.protected_folders = [str(tmp_path)]
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+    monkeypatch.setattr("pcg.app.workspace.downloads_dir", lambda: downloads)
+    saved_folder = tmp_path / "saved"
+    saved_folder.mkdir()
+    loaded_folder = tmp_path / "loaded"
+    loaded_folder.mkdir()
+    name = "recording.annotation.json"
+    save_choices = iter((str(saved_folder / name), "", "", ""))
+    starts = []
+
+    def choose_save_path(_parent, _title, start, _filter):
+        starts.append(start)
+        return next(save_choices), ""
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", choose_save_path)
+    assert workspace.save_annotation()
+    assert an.load(saved_folder / name) == workspace.doc.ann
+    assert not workspace.save_annotation()
+
+    opened = loaded_folder / name
+    an.save(workspace.doc.ann, opened)
+    monkeypatch.setattr(workspace, "analysis", object())
+    monkeypatch.setattr(workspace, "fingerprint", workspace.doc.ann.fingerprint)
+    monkeypatch.setattr(workspace, "_on_doc_changed", lambda: None)
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *args: (str(opened), ""))
+    workspace.open_labels_btn.click()
+    assert workspace.doc.path == opened
+
+    workspace.settings.q.sync()
+    settings = Settings.__new__(Settings)
+    settings.q = QtCore.QSettings(workspace.settings.q.fileName(), QtCore.QSettings.Format.IniFormat)
+    monkeypatch.setattr(workspace, "settings", settings)
+    assert not workspace.save_annotation()
+
+    opened.unlink()
+    loaded_folder.rmdir()
+    assert not workspace.save_annotation()
+    assert starts == [str(folder / name) for folder in (downloads, saved_folder, loaded_folder, downloads)]
+
+
 def test_range_edit_undo_redo(pending_workspace):
     ws = pending_workspace
     original = ws.doc.spans

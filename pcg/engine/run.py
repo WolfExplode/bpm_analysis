@@ -27,7 +27,7 @@ from .config import param, validate_params
 from .time_utils import dense_time_grid, rasterize_timeseries_linear, STANDARD_DT_SEC
 from .classifier import PeakClassifier
 from .sound_classifier import apply_s1_classifier
-from .frame_model import FRAME_RATE, frame_probabilities
+from .frame_model import FRAME_RATE, analyse_frames
 from .traces import LANE_SCORES, ROLE_S1, ROLE_S2, emit_trace
 from .hrv import (
     calculate_bpm_series,
@@ -504,10 +504,11 @@ def _run_algorithm_pass(
         )
         s1_peaks, all_raw_peaks, analysis_data = classifier.classify_peaks()
         if param(params, "enable_s1_classifier"):
-            frame_probs = frame_probabilities(envelopes.get("analysis_audio"), sample_rate)
+            frame_probs, frame_spectra = analyse_frames(envelopes.get("analysis_audio"), sample_rate)
             s1_peaks = apply_s1_classifier(
                 all_raw_peaks, algorithm_envelope, sample_rate, s1_peaks, analysis_data,
                 frame_probs=frame_probs,
+                frame_spectra=frame_spectra,
                 candidate_threshold=float(param(params, "s1_frame_candidate_threshold")),
                 evidence_weight=float(param(params, "s1_frame_evidence_weight")),
                 evidence_clip=float(param(params, "s1_frame_evidence_clip")),

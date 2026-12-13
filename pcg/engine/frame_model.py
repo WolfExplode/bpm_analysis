@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
+from scipy.signal import find_peaks
 
 FRAME_RATE = 100           # frames per second
 WINDOW_SEC = 64 / 600      # STFT window, about 107 ms
@@ -81,11 +82,63 @@ def predict_frames(features, weights=None):
     return p / p.sum(axis=1, keepdims=True)
 
 
-def frame_probabilities(audio, sample_rate):
-    """S1 / S2 / other probabilities per 10 ms frame of the analysis audio, or None without a model."""
+def analyse_frames(audio, sample_rate):
+    """Share the normalised spectrum between the network and recording adaptation."""
     if not available() or audio is None or len(audio) == 0:
-        return None
-    return predict_frames(frame_inputs(audio, sample_rate))
+        return None, None
+    features = frame_inputs(audio, sample_rate)
+    return predict_frames(features), features
+
+
+def frame_probabilities(audio, sample_rate):
+    """S1 / S2 / other probabilities per 10 ms frame, or None without a model."""
+    return analyse_frames(audio, sample_rate)[0]
+
+
+def _s2_support(frames, first, second, probabilities):
+    """Learn S1-to-S2 delay and spread from confident pairs in this recording."""
+    # Each index is a 10 ms frame. Only use S2s inside a complete cycle.
+    following = np.minimum(second.searchsorted(first[:-1]), len(second) - 1)
+    delay = second[following] - first[:-1]
+    cycle = np.diff(first)
+    # A single delay template is unreliable across a large change of tempo.
+    slow, fast = np.percentile(cycle, [90, 10])
+    if slow > 1.25 * fast:
+        return np.zeros(len(frames))
+    valid = (delay >= 12) & (delay <= 42) & (delay < cycle - 8) & (cycle <= 150)
+    if valid.sum() < 4:
+        return np.zeros(len(frames))
+    lag = np.median(delay[valid])
+    deviation = np.median(np.abs(delay[valid] - lag))
+    width = np.clip(2 * deviation + 2, 4, 9)
+    offsets = np.arange(10, 46)
+    weights = np.exp(-0.5 * ((offsets - lag) / width) ** 2)
+    positions = frames[:, None] + offsets
+    evidence = probabilities[np.minimum(positions, len(probabilities) - 1), 2]
+    support = np.max(evidence * (positions < len(probabilities)) * weights, axis=1)
+    return np.where(frames + lag < len(probabilities), support - 0.45, 0) * valid.mean()
+
+
+def recording_evidence(times, features, probabilities):
+    """Bound the influence of recording-specific spectral templates and S2 timing."""
+    first = find_peaks(probabilities[:, 1], height=0.8, distance=20)[0]
+    second = find_peaks(probabilities[:, 2], height=0.7, distance=20)[0]
+    if min(len(first), len(second)) < 5:
+        return np.zeros(len(times))
+    frames = np.clip(np.rint(times * FRAME_RATE).astype(int), 0, len(features) - 1)
+
+    def spectra(indices):
+        nearby = np.clip(indices[:, None] + np.arange(-2, 3), 0, len(features) - 1)
+        return features[nearby].mean(axis=1)
+
+    s1 = np.median(spectra(first), axis=0)
+    s2 = np.median(spectra(second), axis=0)
+    # Project onto the S2-to-S1 axis. Shrink the score for indistinct templates.
+    contrast = s1 - s2
+    projection = (spectra(frames) - (s1 + s2) / 2) @ contrast
+    acoustic = np.clip(2 * projection / (contrast @ contrast + 2), -1, 1)
+    timing = _s2_support(frames, first, second, probabilities)
+    return np.clip(acoustic + timing, -1, 1)
 
 
 def s1_frame_peaks(probabilities, threshold):

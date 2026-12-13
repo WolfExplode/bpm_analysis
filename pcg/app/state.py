@@ -43,6 +43,17 @@ class Settings:
     def protected_folders(self, folders: List[str]) -> None:
         self.set_json("protected_folders", folders)
 
+    @property
+    def last_annotation_folder(self) -> Optional[Path]:
+        folder = self.q.value("last_annotation_folder", "", type=str)
+        if folder and (path := Path(folder)).is_dir():
+            return path
+        return None
+
+    @last_annotation_folder.setter
+    def last_annotation_folder(self, folder: Path) -> None:
+        self.q.setValue("last_annotation_folder", str(folder.absolute()))
+
     def trace_visibility(self) -> dict:
         return self.get_json("trace_visibility", {})
 

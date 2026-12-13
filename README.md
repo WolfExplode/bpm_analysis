@@ -32,7 +32,8 @@ For the repository layout, algorithm notes, and benchmark reports, see the [proj
 - An Analysis shows a **stale** badge when `pcg/engine/config.py` or the engine code changed since
   it was made. It is only re-run when you ask (Ctrl+R / Run).
 - **Annotations** are `<recording>.annotation.json` next to the recording. For recordings inside a
-  protected folder (default `inputs/`) saving opens Save As, starting in Downloads.
+  protected folder (default `inputs/`), Save As starts in the last folder used to save or open labels.
+  It falls back to Downloads when that folder is unavailable.
 
 ## Configuration
 All engine parameters live in `pcg/engine/config.py` — the only place they are tuned; the app has
@@ -177,6 +178,12 @@ envelope peak (`s1_frame_candidate_threshold`). See
 [frame-evidence decoding](docs/benchmarks/frame-evidence-decoding.md). Pass 3's gap state
 insert is off by default, because it added more false beats than real ones once the
 classifier chose the beats ([Pass 3 ablation](docs/benchmarks/pass3-ablation.md)).
+
+With at least five confident examples of each sound, the decoder compares candidate
+spectra with the recording's median S1 and S2 spectra. It also estimates the typical
+S1-to-S2 delay from complete cycles and checks for S2 near that delay. It skips this
+timing check when the 90th percentile of beat intervals exceeds 1.25 times the 10th.
+Together these adjustments can change a candidate's score by at most ±1.
 
 `benchmarking/run_benchmark.py` reports predicted S1s inside spans marked noisy, or
 in time no Annotation span covers, as unscored rather than as errors.
