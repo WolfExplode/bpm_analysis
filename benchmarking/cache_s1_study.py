@@ -54,13 +54,8 @@ def extract(task):
     bpm, peak, recovery, anchor, curve, seed, candidates = run._run_pass1(
         env, sr, params, floor, troughs, hint
     )
-    prior = (
-        run._build_pass1_bpm_prior(np.asarray(curve["curve_times"]), np.asarray(curve["curve_bpm"]))
-        if curve
-        else None
-    )
     t1 = perf_counter()
-    classifier = run.PeakClassifier(env, sr, params, bpm, floor, troughs, peak, recovery, prior, candidates)
+    classifier = run.PeakClassifier(env, sr, params, bpm, floor, troughs, peak, recovery, curve, candidates)
     t2 = perf_counter()
     first, raw, data = classifier.classify_peaks()
     t3 = perf_counter()

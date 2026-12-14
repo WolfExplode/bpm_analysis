@@ -1,20 +1,8 @@
-"""
-confidence_engine.py — Peak pairing confidence model for S1/S2 classification.
-
-Section map (Ctrl+F the section title to jump)
------------------------------------------------
-  AnalysisState dataclass                   line ~17
-  Interval / timing helpers                 line ~87
-  Contractility confidence model            line ~203
-  Lone S1 gradient confidence               line ~335
-  State history helpers                     line ~512
-  Pairing engine (PairingEngine class)      line ~587
-  Lookahead skipper (LookaheadSkipper)      line ~897
-"""
+"""Peak pairing confidence model for S1/S2 classification."""
 
 import numpy as np
 from dataclasses import dataclass, field
-from typing import List, Dict, Tuple, Optional, Any, Callable
+from typing import List, Dict, Tuple, Optional, Any
 from .config import param
 from .peak_utils import (
     PeakType,
@@ -54,7 +42,6 @@ class AnalysisState:
             label_scores: heuristic dict mapping 'S1', 'S2', 'noise' to floats in [0,1] from the greedy pass;
             not calibrated probabilities. Used by pass 3+, FFT ranking, debug, and plot tooltips.
         long_term_bpm_history: Sequence of `(time_sec, bpm)` tuples for plotting (BPM trend).
-        pass1_bpm_prior: Optional callable time_sec -> bpm from the pass 1 curve.
         loop_idx: Current index into `all_peaks` for the main classification loop. This
             is the loop counter that drives progression through raw peaks.
         s1_s2_interval_history: Rolling window of the last N accepted systole (S1→S2) intervals
@@ -76,9 +63,9 @@ class AnalysisState:
     long_term_bpm: float
     analysis_data: Dict[str, Any] = field(default_factory=dict)
     candidate_beats: List[int] = field(default_factory=list)
+    paired_s2: Dict[int, int] = field(default_factory=dict)  # Ordered by accepted S1 sample.
     peak_classifications: Dict[int, Dict[str, Any]] = field(default_factory=dict)
     long_term_bpm_history: List[Tuple[float, float]] = field(default_factory=list)
-    pass1_bpm_prior: Optional[Callable[[float], float]] = None
     loop_idx: int = 0
     s1_s2_interval_history: List[float] = field(default_factory=list)  # Last N accepted systole (S1→S2) intervals (sec)
     s1_s2_contractility_history: List[float] = field(default_factory=list)  # Last N accepted S1/S2 prominence ratios for expected contractility
@@ -200,6 +187,28 @@ def _contractility_expected_ratio_bpm(bpm: float, params: Dict) -> float:
     return low_ratio + (high_ratio - low_ratio) * (t ** exponent)
 
 
+def _pair_adjustment(value, expected, low, high, minimum, maximum, boost, penalty):
+    """Return (boost, penalty) for a measurement relative to its expected value.
+
+    The boost peaks at the expected value and reaches zero at low and high.
+    Beyond those points the penalty rises to its cap at minimum and maximum.
+    """
+    def ramp(distance, span):
+        return float(np.clip(distance / span, 0, 1)) if span > 1e-9 else 0.0
+
+    if value < minimum:
+        return 0.0, penalty
+    if value < low:
+        return 0.0, penalty * ramp(low - value, low - minimum)
+    if value <= high:
+        if value <= expected:
+            return boost * ramp(value - low, expected - low), 0.0
+        return boost * ramp(high - value, high - expected), 0.0
+    if value <= maximum:
+        return 0.0, penalty * ramp(value - high, maximum - high)
+    return 0.0, penalty
+
+
 def adjust_confidence_with_contractility(
     base_confidence: float,
     s1_prominence: float,
@@ -266,39 +275,9 @@ def adjust_confidence_with_contractility(
     R1 = expected_ratio * (1.0 + a_high)
     R2 = expected_ratio * (1.0 + r_high)
 
-    contractility_boost = 0.0
-    contractility_penalty = 0.0
-
-    if actual_ratio < L2:
-        # Left of left ramp: full penalty
-        contractility_penalty = penalty_max
-    elif actual_ratio < L1:
-        # Left penalty ramp: (L2, -P_max) to (L1, 0)
-        span = L1 - L2
-        if span > 1e-9:
-            t = (L1 - actual_ratio) / span
-            contractility_penalty = penalty_max * float(np.clip(t, 0, 1))
-    elif actual_ratio <= R1:
-        # Boost zone: (L1, 0) to (R_exp, B_max) to (R1, 0)
-        if actual_ratio <= expected_ratio:
-            span = expected_ratio - L1
-            if span > 1e-9:
-                t = (actual_ratio - L1) / span
-                contractility_boost = boost_max * float(np.clip(t, 0, 1))
-        else:
-            span = R1 - expected_ratio
-            if span > 1e-9:
-                t = (R1 - actual_ratio) / span
-                contractility_boost = boost_max * float(np.clip(t, 0, 1))
-    elif actual_ratio <= R2:
-        # Right penalty ramp: (R1, 0) to (R2, -P_max)
-        span = R2 - R1
-        if span > 1e-9:
-            t = (actual_ratio - R1) / span
-            contractility_penalty = penalty_max * float(np.clip(t, 0, 1))
-    else:
-        # Right of right ramp: full penalty
-        contractility_penalty = penalty_max
+    contractility_boost, contractility_penalty = _pair_adjustment(
+        actual_ratio, expected_ratio, L1, R1, L2, R2, boost_max, penalty_max
+    )
 
     confidence = base_confidence
     if contractility_boost > 0:
@@ -545,31 +524,13 @@ def record_s1_outcome(state: AnalysisState, time_sec: float, was_paired: bool, p
     state.recent_s1_outcomes = [(t, p) for t, p in state.recent_s1_outcomes if t >= cutoff]
 
 
-def _get_recent_s1_prominences_for_state(
-    state: AnalysisState,
-    audio_envelope: np.ndarray,
-    trough_indices: np.ndarray,
-) -> List[float]:
-    """
-    Helper to compute recent validated S1 prominences from an AnalysisState instance.
-
-    Kept outside of PeakClassifier so it can be reused by PairingEngine without
-    giving it write access to classifier internals.
-    """
-    recent_s1_types = [
-        state.peak_classifications.get(idx, {}).get("peak_type")
-        for idx in state.candidate_beats[-50:]
+def recent_s1_prominences(state: AnalysisState, envelope: np.ndarray, count: int) -> List[float]:
+    """Only accepted S1s enter candidate_beats during pairing."""
+    return [
+        calculate_peak_prominence(idx, envelope, state.trough_indices,
+                                  detail_cache=state.peak_prominence_detail_cache)
+        for idx in state.candidate_beats[-count:]
     ]
-    cache = state.peak_prominence_detail_cache
-    out: List[float] = []
-    for idx, typ in zip(state.candidate_beats[-50:], recent_s1_types):
-        if typ not in (PeakType.S1_PAIRED.value, PeakType.LONE_S1_VALIDATED.value):
-            continue
-        if cache is not None and idx in cache:
-            out.append(float(cache[idx]["prominence"]))
-        else:
-            out.append(calculate_peak_prominence(idx, audio_envelope, trough_indices))
-    return out
 
 
 # ---------------------------------------------------------------------------
@@ -732,9 +693,7 @@ class PairingEngine:
         # --- Absolute S1 prominence guardrail (shared with Lone S1 logic) ---
         # Protect against tiny noise bumps being interpreted as heartbeats in a "high contractility" S1/S2 pair.
         # We compare the current S1 prominence against a recent high-quality S1 baseline.
-        recent_prominences = _get_recent_s1_prominences_for_state(
-            state, self.audio_envelope, state.trough_indices
-        )
+        recent_prominences = recent_s1_prominences(state, self.audio_envelope, 50)
         if len(recent_prominences) >= 5:
             reference_prominence = np.percentile(recent_prominences, 80)  # Top 20% as adaptive reference
             if reference_prominence > 0:
@@ -759,8 +718,6 @@ class PairingEngine:
 
         # --- V-shaped interval: linear boost when close to expected, linear penalty outside the boost zone ---
         # Hard cutoffs already applied above.
-        interval_v_penalty = 0.0
-        interval_v_boost = 0.0
         v_penalty_max = param(self.params, "interval_v_penalty_max")
         v_boost_max = param(self.params, "interval_v_boost_max")
         zero_crossing_fraction = param(self.params, "interval_zero_crossing_fraction")
@@ -768,33 +725,10 @@ class PairingEngine:
         left_ramp_start = expected_s1_s2 * (1.0 - zero_crossing_fraction)   # below this: left penalty ramp
         right_ramp_start = expected_s1_s2 * (1.0 + zero_crossing_fraction)  # above this: right penalty ramp
 
-        if interval_sec < left_ramp_start:
-            # Left penalty ramp: from short_cutoff to left_ramp_start, penalty 0 at left_ramp_start, v_penalty_max at short_cutoff
-            ramp_span = left_ramp_start - short_cutoff
-            if ramp_span > 1e-9:
-                t = (left_ramp_start - interval_sec) / ramp_span
-                interval_v_penalty = v_penalty_max * float(np.clip(t, 0, 1))
-        elif interval_sec > right_ramp_start:
-            # Right penalty ramp: from right_ramp_start to long_ramp_end; flat v_penalty_max beyond long_ramp_end
-            if interval_sec <= long_ramp_end:
-                ramp_span = long_ramp_end - right_ramp_start
-                if ramp_span > 1e-9:
-                    t = (interval_sec - right_ramp_start) / ramp_span
-                    interval_v_penalty = v_penalty_max * float(np.clip(t, 0, 1))
-            else:
-                interval_v_penalty = v_penalty_max
-        else:
-            # Boost zone [left_ramp_start, right_ramp_start]: linear boost from 0 at edges to v_boost_max at expected
-            if interval_sec <= expected_s1_s2:
-                span = expected_s1_s2 - left_ramp_start
-                if span > 1e-9:
-                    t = (interval_sec - left_ramp_start) / span
-                    interval_v_boost = v_boost_max * float(np.clip(t, 0, 1))
-            else:
-                span = right_ramp_start - expected_s1_s2
-                if span > 1e-9:
-                    t = (right_ramp_start - interval_sec) / span
-                    interval_v_boost = v_boost_max * float(np.clip(t, 0, 1))
+        interval_v_boost, interval_v_penalty = _pair_adjustment(
+            interval_sec, expected_s1_s2, left_ramp_start, right_ramp_start,
+            short_cutoff, long_ramp_end, v_boost_max, v_penalty_max,
+        )
 
         # Always show actual vs expected interval on hover (even when no penalty/boost)
         interval_base_detail = f"{interval_sec:.3f}s (expected {expected_s1_s2:.3f}s from {expected_s1_s2_source})"
@@ -879,163 +813,25 @@ class PairingEngine:
         })
         return is_paired, steps, prominence_context
 
-
-# ---------------------------------------------------------------------------
-# ─────────────────────────────────────────────────────────────────────────────
-# Lookahead skipper — detects when a peak should be skipped based on context
-# ─────────────────────────────────────────────────────────────────────────────
-
-class LookaheadSkipper:
-    """
-    Encapsulates the "skip weak middle peak" logic used before standard pairing.
-
-    This component proposes an alternative S1→S2′ interpretation when a middle peak
-    is likely noise. It never mutates `AnalysisState`; instead it returns a structured
-    decision and lets the caller update state and debug records.
-    """
-
-    def __init__(
-        self,
-        audio_envelope: np.ndarray,
-        sample_rate: int,
-        params: Dict,
-        pairing_engine: PairingEngine,
-    ) -> None:
-        self.audio_envelope = audio_envelope
-        self.sample_rate = sample_rate
-        self.params = params
-        self.pairing_engine = pairing_engine
-
-    def maybe_skip(
-        self,
-        state: AnalysisState,
-        loop_idx: int,
-        pairing_ratio: float,
-    ) -> Optional[Dict[str, Any]]:
-        """
-        Returns a decision dict if lookahead wants to reinterpret a middle peak as noise.
-
-        The returned dict contains:
-            - s1_idx, middle_idx, s2_idx: indices of the three peaks
-            - steps: confidence_trace step dicts from the pairing attempt
-            - prominence_context: raw prominence context for debug tooltips
-            - lookahead_msg: human-readable summary of *why* the middle was skipped
-            - middle_noise_msg: explanation attached to the middle peak marked as Noise
-
-        If no lookahead skip is appropriate, returns None.
-        """
+    def prefer_second_candidate(self, state: AnalysisState) -> Optional[str]:
+        """Prioritize skipping a weak peak. Both candidates still need the same pair test."""
         if not param(self.params, "enable_lookahead_skipping"):
             return None
-
-        all_peaks = state.all_peaks
-        if loop_idx + 2 >= len(all_peaks):
+        first, middle, second = state.all_peaks[state.loop_idx:state.loop_idx + 3]
+        delay = (second - first) / self.sample_rate
+        limits = calculate_bpm_intervals(state.long_term_bpm, self.params)
+        if not limits["s1_s2_min"] <= delay <= limits["s1_s2_max"]:
             return None
-
-        current_peak_idx = all_peaks[loop_idx]
-        next_peak_idx = all_peaks[loop_idx + 1]
-        middle_peak_idx = next_peak_idx
-        next_next_peak_idx = all_peaks[loop_idx + 2]
-
-        # Heuristic: treat the middle peak as noise if its prominence is much weaker than the S1 candidate
-        dc = state.peak_prominence_detail_cache
-        current_prom = calculate_peak_prominence(
-            current_peak_idx, self.audio_envelope, state.trough_indices, detail_cache=dc
+        s1, weak, s2 = (
+            calculate_peak_prominence(idx, self.audio_envelope, state.trough_indices,
+                                      detail_cache=state.peak_prominence_detail_cache)
+            for idx in (first, middle, second)
         )
-        middle_prom = calculate_peak_prominence(
-            middle_peak_idx, self.audio_envelope, state.trough_indices, detail_cache=dc
-        )
-        next_next_prom = calculate_peak_prominence(
-            next_next_peak_idx, self.audio_envelope, state.trough_indices, detail_cache=dc
-        )
-        noise_thresh = param(self.params, "noise_prominence_threshold")
-
-        bpm = state.long_term_bpm
-        intervals = calculate_bpm_intervals(bpm, self.params)
-        min_s1_s2_interval = intervals["s1_s2_min"]
-        s1_s2_max_interval = intervals["s1_s2_max"]
-
-        s2_to_next_s1_interval_sec = (next_next_peak_idx - middle_peak_idx) / self.sample_rate
-        alt_s1_s2_interval_sec = (next_next_peak_idx - current_peak_idx) / self.sample_rate
-
-        # Determine if middle is skippable based on BOTH intervals AND intensity.
-        middle_is_weak = middle_prom < current_prom * noise_thresh
-        interval_is_impossible = s2_to_next_s1_interval_sec < min_s1_s2_interval
-        next_next_is_strong = next_next_prom > middle_prom
-        alt_interval_plausible = (
-            alt_s1_s2_interval_sec >= min_s1_s2_interval
-            and alt_s1_s2_interval_sec <= s1_s2_max_interval
-        )
-
-        # --- Mode 1: interval-aware reinterpretation (impossible S2→S1 interval) ---
-        if middle_is_weak and interval_is_impossible and next_next_is_strong and alt_interval_plausible:
-            is_paired_interval, steps_interval, prominence_context_interval = self.pairing_engine.attempt_pair(
-                state, current_peak_idx, next_next_peak_idx, pairing_ratio
+        threshold = param(self.params, "noise_prominence_threshold")
+        if weak < s1 * threshold and weak < s2:
+            return (
+                f"Skipped weak middle peak (prominence {weak:.3f} < {threshold:.2f} × "
+                f"S1 {s1:.3f} and below S2 {s2:.3f}). S1→S2 interval {delay:.3f}s "
+                f"within [{limits['s1_s2_min']:.3f}, {limits['s1_s2_max']:.3f}]s."
             )
-
-            if is_paired_interval:
-                lookahead_msg_interval = (
-                    "LOOKAHEAD INTERVAL: Reinterpreted middle peak as noise because the implied "
-                    f"S2→S1 interval {s2_to_next_s1_interval_sec:.3f}s is below the minimum "
-                    f"{min_s1_s2_interval:.3f}s for BPM {bpm:.0f}, the alternative S1→S2′ interval "
-                    f"{alt_s1_s2_interval_sec:.3f}s is within [{min_s1_s2_interval:.3f}, "
-                    f"{s1_s2_max_interval:.3f}]s, and the middle peak is weak "
-                    f"({middle_prom:.3f} < {noise_thresh:.2f} × S1 {current_prom:.3f}) while the "
-                    f"next candidate is stronger ({next_next_prom:.3f} > {middle_prom:.3f})."
-                )
-                middle_noise_msg_interval = (
-                    "Middle peak treated as noise due to impossible S2→S1 interval "
-                    f"({s2_to_next_s1_interval_sec:.3f}s < {min_s1_s2_interval:.3f}s), with a "
-                    f"plausible alternative S1→S2′ interval ({alt_s1_s2_interval_sec:.3f}s "
-                    f"within [{min_s1_s2_interval:.3f}, {s1_s2_max_interval:.3f}]s), "
-                    f"weak prominence ({middle_prom:.3f} < {noise_thresh:.2f} × S1 "
-                    f"{current_prom:.3f}), and a stronger following candidate "
-                    f"({next_next_prom:.3f} > {middle_prom:.3f})."
-                )
-
-                return {
-                    "s1_idx": current_peak_idx,
-                    "middle_idx": middle_peak_idx,
-                    "s2_idx": next_next_peak_idx,
-                    "steps": steps_interval,
-                    "prominence_context": prominence_context_interval,
-                    "lookahead_msg": lookahead_msg_interval,
-                    "middle_noise_msg": middle_noise_msg_interval,
-                }
-
-        # --- Mode 2: simpler prominence-based reinterpretation ---
-        if (
-            middle_prom < current_prom * noise_thresh
-            and middle_prom < next_next_prom
-            and alt_interval_plausible
-        ):
-            is_paired_skip, steps_skip, prominence_context_skip = self.pairing_engine.attempt_pair(
-                state, current_peak_idx, next_next_peak_idx, pairing_ratio
-            )
-
-            if is_paired_skip:
-                lookahead_msg = (
-                    "LOOKAHEAD SUCCESS: Skipped intermediate weak peak "
-                    f"(middle prominence {middle_prom:.3f} < {noise_thresh:.2f} × "
-                    f"S1 prominence {current_prom:.3f} and next candidate prominence "
-                    f"{next_next_prom:.3f} > middle) with plausible S1→S2′ interval "
-                    f"{alt_s1_s2_interval_sec:.3f}s within "
-                    f"[{min_s1_s2_interval:.3f}, {s1_s2_max_interval:.3f}]s"
-                )
-                middle_noise_msg = (
-                    "Middle peak treated as noise due to weak prominence "
-                    f"({middle_prom:.3f} < {noise_thresh:.2f} × "
-                    f"S1 prominence {current_prom:.3f}) and the following "
-                    f"candidate is stronger (next prominence {next_next_prom:.3f})."
-                )
-
-                return {
-                    "s1_idx": current_peak_idx,
-                    "middle_idx": middle_peak_idx,
-                    "s2_idx": next_next_peak_idx,
-                    "steps": steps_skip,
-                    "prominence_context": prominence_context_skip,
-                    "lookahead_msg": lookahead_msg,
-                    "middle_noise_msg": middle_noise_msg,
-                }
-
         return None

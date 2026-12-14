@@ -1192,21 +1192,22 @@ def _pass3_clean_duration_series(
     return t, d
 
 
-def _pass3_measured_systole_series_from_boundaries(
+def _measured_phase_series(
+    phase: str,
     state_boundaries: List[Tuple],
     sample_rate: int,
     noise_ivs: Optional[List[Tuple[int, int]]] = None,
     params: Optional[Dict] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
-    Build (times_sec, durations_sec) for *measured systole* from the current state boundaries.
+    Build (times_sec, durations_sec) for the measured phase from the current state boundaries.
     Noisy points are dropped, outliers removed, and the series is rolling-median smoothed.
     """
     sr = float(sample_rate)
     t_list: List[float] = []
     d_list: List[float] = []
     for s0, s1, st, _meta in (state_boundaries or []):
-        if st != "systole":
+        if st != phase:
             continue
         a0 = float(s0)
         a1 = float(s1)
@@ -1224,43 +1225,7 @@ def _pass3_measured_systole_series_from_boundaries(
     d = np.asarray(d_list, dtype=np.float64)
     order = np.argsort(t)
     return _pass3_clean_duration_series(
-        t[order], d[order], noise_ivs, sample_rate, params=params, duration_kind="systole",
-    )
-
-
-def _pass3_measured_diastole_series_from_boundaries(
-    state_boundaries: List[Tuple],
-    sample_rate: int,
-    noise_ivs: Optional[List[Tuple[int, int]]] = None,
-    params: Optional[Dict] = None,
-) -> Tuple[np.ndarray, np.ndarray]:
-    """
-    Build (times_sec, durations_sec) for *measured diastole* from the current state boundaries.
-    Noisy points are dropped, outliers removed, and the series is rolling-median smoothed.
-    """
-    sr = float(sample_rate)
-    t_list: List[float] = []
-    d_list: List[float] = []
-    for s0, s1, st, _meta in (state_boundaries or []):
-        if st != "diastole":
-            continue
-        a0 = float(s0)
-        a1 = float(s1)
-        if not np.isfinite(a0) or not np.isfinite(a1) or a1 <= a0:
-            continue
-        t_mid = (a0 + a1) / 2.0 / sr
-        dur   = (a1 - a0) / sr
-        if not np.isfinite(t_mid) or not np.isfinite(dur) or dur <= 0:
-            continue
-        t_list.append(float(t_mid))
-        d_list.append(float(dur))
-    if not t_list:
-        return np.asarray([], dtype=np.float64), np.asarray([], dtype=np.float64)
-    t = np.asarray(t_list, dtype=np.float64)
-    d = np.asarray(d_list, dtype=np.float64)
-    order = np.argsort(t)
-    return _pass3_clean_duration_series(
-        t[order], d[order], noise_ivs, sample_rate, params=params, duration_kind="diastole",
+        t[order], d[order], noise_ivs, sample_rate, params=params, duration_kind=phase,
     )
 
 
@@ -2486,11 +2451,11 @@ def run_pass3_correction(
           - "pass3_measured_phase_before_repair"
           - "pass3_measured_phase_final"
         """
-        _ms_t, _ms_d = _pass3_measured_systole_series_from_boundaries(
-            boundaries, sample_rate, noise_ivs=noise_ivs, params=params,
+        _ms_t, _ms_d = _measured_phase_series(
+            "systole", boundaries, sample_rate, noise_ivs=noise_ivs, params=params,
         )
-        _md_t, _md_d = _pass3_measured_diastole_series_from_boundaries(
-            boundaries, sample_rate, noise_ivs=noise_ivs, params=params,
+        _md_t, _md_d = _measured_phase_series(
+            "diastole", boundaries, sample_rate, noise_ivs=noise_ivs, params=params,
         )
         _ms_t_r, _ms_d_r = _dense_raster_from_points(
             _ms_t, _ms_d, n_samples, sample_rate, dt_sec=0.05,

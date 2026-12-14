@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 from scipy.signal import find_peaks
 import logging
-from typing import NamedTuple, List, Dict, Tuple, Optional, Any, Callable
+from typing import NamedTuple, List, Dict, Tuple, Optional, Any
 from .analysis_data_schema import AnalysisData
 
 from .time_utils import dense_time_grid, rasterize_timeseries_linear, STANDARD_DT_SEC
@@ -10,7 +10,7 @@ from .time_utils import dense_time_grid, rasterize_timeseries_linear, STANDARD_D
 from .confidence_engine import (
     AnalysisState,
     PairingEngine,
-    LookaheadSkipper,
+    recent_s1_prominences,
     calculate_bpm_intervals,
     calculate_lone_s1_confidence,
     update_long_term_bpm,
@@ -20,8 +20,6 @@ from .confidence_engine import (
 )
 from .peak_utils import (
     PeakType,
-    _get_peak_type_from_debug,
-    _is_s1_paired_debug,
     build_peak_prominence_detail_cache,
     calculate_peak_prominence,
 )
@@ -53,21 +51,14 @@ class PeakClassifier:
                  start_bpm_hint: Optional[float], precomputed_noise_floor: pd.Series,
                  precomputed_troughs: np.ndarray, peak_bpm_time_sec: Optional[float],
                  recovery_end_time_sec: Optional[float],
-                 pass1_bpm_prior: Optional[Callable[[float], float]] = None,
+                 pass1_bpm: Optional[Dict[str, np.ndarray]] = None,
                  candidates: Optional[PeakCandidates] = None):
 
         self.audio_envelope = audio_envelope
         self.sample_rate = sample_rate
         self.params = params
-        self.peak_bpm_time_sec = peak_bpm_time_sec
-        self.recovery_end_time_sec = recovery_end_time_sec
-
-        # Helper components that encapsulate specific decision logic.
         self.pairing_engine = PairingEngine(
             audio_envelope, sample_rate, params, peak_bpm_time_sec, recovery_end_time_sec,
-        )
-        self.lookahead_skipper = LookaheadSkipper(
-            audio_envelope, sample_rate, params, self.pairing_engine
         )
 
         if candidates is None:
@@ -77,6 +68,13 @@ class PeakClassifier:
                 peaks, build_peak_prominence_detail_cache(peaks, audio_envelope, precomputed_troughs, sample_rate)
             )
         self.candidates = candidates
+        # The pass 1 curve is chronological. Sample it once at each candidate,
+        # holding its endpoint values outside the measured range.
+        self.bpm_prior = None
+        if pass1_bpm is not None and len(pass1_bpm["curve_times"]) >= 2:
+            self.bpm_prior = np.interp(
+                candidates.indices / sample_rate, pass1_bpm["curve_times"], pass1_bpm["curve_bpm"]
+            )
         # Keep beat history, peak decisions and debug output private to this pass.
         self.state = AnalysisState(
             noise_floor_values=np.ascontiguousarray(precomputed_noise_floor.to_numpy(dtype=np.float64, copy=False)),
@@ -84,7 +82,6 @@ class PeakClassifier:
             all_peaks=candidates.indices,
             long_term_bpm=float(start_bpm_hint) if start_bpm_hint else 80.0,
             analysis_data={"dynamic_noise_floor_series": precomputed_noise_floor, "trough_indices": precomputed_troughs},
-            pass1_bpm_prior=pass1_bpm_prior,
             peak_prominence_detail_cache=candidates.prominence,
         )
 
@@ -95,18 +92,15 @@ class PeakClassifier:
 
         while self.state.loop_idx < len(self.state.all_peaks):
             current_peak_idx = self.state.all_peaks[self.state.loop_idx]
-            current_time_sec = current_peak_idx / self.sample_rate
-            # Set BPM from pass 1 curve (time-varying prior) when available
-            if self.state.pass1_bpm_prior is not None:
-                self.state.long_term_bpm = float(self.state.pass1_bpm_prior(current_time_sec))
+            if self.bpm_prior is not None:
+                self.state.long_term_bpm = float(self.bpm_prior[self.state.loop_idx])
 
-            pairing_ratio = self._calculate_pairing_ratio()
             is_last_peak = self.state.loop_idx >= len(self.state.all_peaks) - 1
 
             if is_last_peak:
                 self._handle_last_peak(current_peak_idx)
             else:
-                self._process_peak_pair(current_peak_idx, pairing_ratio)
+                self._process_peak_pair(current_peak_idx)
 
             self._append_bpm_history()
 
@@ -129,147 +123,67 @@ class PeakClassifier:
             return 0.5
 
         recent_beats = self.state.candidate_beats[-history_window:]
-        paired_count = sum(
-            1 for beat_idx in recent_beats
-            if _is_s1_paired_debug(self.state.peak_classifications.get(beat_idx))
-        )
-        return paired_count / history_window
+        return sum(idx in self.state.paired_s2 for idx in recent_beats) / history_window
 
-    def _process_peak_pair(self, current_peak_idx: int, pairing_ratio: float) -> None:
-        """Processes a pair of peaks to determine if they are S1→S2 (systole)."""
-        all_peaks = self.state.all_peaks
-        loop_idx = self.state.loop_idx
-
-        # We always have at least one "next" peak here (caller guards last-peak case)
-        next_peak_idx = all_peaks[loop_idx + 1]
-
-        # --- LOOKAHEAD: optionally skip a weak middle peak between a strong S1 and S2 ---
-        decision = self.lookahead_skipper.maybe_skip(self.state, loop_idx, pairing_ratio)
-        if decision is not None:
-            s1_idx = decision["s1_idx"]
-            middle_idx = decision["middle_idx"]
-            s2_idx = decision["s2_idx"]
-            steps = decision["steps"]
-            prominence_context = decision["prominence_context"]
-            lookahead_msg = decision["lookahead_msg"]
-            middle_noise_msg = decision["middle_noise_msg"]
-            pair_final_conf = extract_pairing_final_confidence_from_steps(steps)
-
-            pair_sections = [
-                {"type": "lookahead", "text": lookahead_msg},
-                {"type": "confidence_trace", "steps": steps},
-                {"type": "prominence", "details": prominence_context},
-            ]
-            self.state.candidate_beats.append(s1_idx)
-            _append_s1_s2_interval(self.state, (s2_idx - s1_idx) / self.sample_rate, self.params)
-            _append_s1_s2_contractility(
-                self.state, s1_idx, s2_idx, self.audio_envelope, self.state.trough_indices, self.sample_rate, self.params
-            )
-            self.state.peak_classifications[s1_idx] = {
-                "peak_type": PeakType.S1_PAIRED.value,
-                "sections": pair_sections,
-                "label_scores": label_scores_paired_s1(pair_final_conf),
-            }
-
-            original_middle_debug = self.state.peak_classifications.get(middle_idx)
-            self.state.peak_classifications[middle_idx] = {
-                "peak_type": PeakType.NOISE.value,
-                "sections": [
-                    {"type": "lookahead", "text": middle_noise_msg},
-                    {"type": "original", "original_debug": original_middle_debug},
-                ],
-                "label_scores": label_scores_noise_middle_structural(),
-            }
-
-            self.state.peak_classifications[s2_idx] = {
-                "peak_type": PeakType.S2_PAIRED.value,
-                "sections": pair_sections,
-                "label_scores": label_scores_paired_s2(pair_final_conf),
-            }
-            record_s1_outcome(self.state, s1_idx / self.sample_rate, True, self.params)
-            # Skip the S1, middle noise, and S2 peaks
-            self.state.loop_idx += 3
-            return
-
-        # --- Standard pairing attempt ---
-        is_paired, steps, prominence_context = self.pairing_engine.attempt_pair(
-            self.state, current_peak_idx, next_peak_idx, pairing_ratio
-        )
-
-        current_time_sec = current_peak_idx / self.sample_rate
-        if is_paired:
-            self.state.candidate_beats.append(current_peak_idx)
-            _append_s1_s2_interval(self.state, (next_peak_idx - current_peak_idx) / self.sample_rate, self.params)
-            _append_s1_s2_contractility(
-                self.state, current_peak_idx, next_peak_idx, self.audio_envelope, self.state.trough_indices, self.sample_rate, self.params
-            )
-            sections: List[Dict[str, Any]] = [
-                {"type": "confidence_trace", "steps": steps},
-                {"type": "prominence", "details": prominence_context},
-            ]
-            pair_final_conf = extract_pairing_final_confidence_from_steps(steps)
-            self.state.peak_classifications[current_peak_idx] = {
-                "peak_type": PeakType.S1_PAIRED.value,
-                "sections": sections,
-                "label_scores": label_scores_paired_s1(pair_final_conf),
-            }
-            self.state.peak_classifications[next_peak_idx] = {
-                "peak_type": PeakType.S2_PAIRED.value,
-                "sections": sections,
-                "label_scores": label_scores_paired_s2(pair_final_conf),
-            }
-            record_s1_outcome(self.state, current_time_sec, True, self.params)
-            self.state.loop_idx += 2
-            return
-
-        # --- Skip-one fallback: pair with peak after next (middle may be noise) ---
-        if loop_idx + 2 < len(all_peaks):
-            next_next_peak_idx = all_peaks[loop_idx + 2]
-            is_paired_skip, steps_skip, prominence_context_skip = self.pairing_engine.attempt_pair(
-                self.state, current_peak_idx, next_next_peak_idx, pairing_ratio
-            )
-            if is_paired_skip:
-                middle_idx = next_peak_idx
-                self.state.candidate_beats.append(current_peak_idx)
-                _append_s1_s2_interval(
-                    self.state, (next_next_peak_idx - current_peak_idx) / self.sample_rate, self.params
-                )
-                _append_s1_s2_contractility(
-                    self.state, current_peak_idx, next_next_peak_idx, self.audio_envelope,
-                    self.state.trough_indices, self.sample_rate, self.params,
-                )
-                skip_one_sections: List[Dict[str, Any]] = [
-                    {"type": "skip_one", "text": "Paired S1 with peak after next (middle labeled as noise)."},
-                    {"type": "confidence_trace", "steps": steps_skip},
-                    {"type": "prominence", "details": prominence_context_skip},
-                ]
-                skip_final_conf = extract_pairing_final_confidence_from_steps(steps_skip)
-                self.state.peak_classifications[current_peak_idx] = {
-                    "peak_type": PeakType.S1_PAIRED.value,
-                    "sections": skip_one_sections,
-                    "label_scores": label_scores_paired_s1(skip_final_conf),
-                }
-                self.state.peak_classifications[middle_idx] = {
-                    "peak_type": PeakType.NOISE.value,
-                    "sections": [{"type": "skip_one", "text": "Skipped as noise (S2 was next peak)."}],
-                    "label_scores": label_scores_noise_middle_structural(),
-                }
-                self.state.peak_classifications[next_next_peak_idx] = {
-                    "peak_type": PeakType.S2_PAIRED.value,
-                    "sections": skip_one_sections,
-                    "label_scores": label_scores_paired_s2(skip_final_conf),
-                }
-                record_s1_outcome(self.state, current_time_sec, True, self.params)
-                self.state.loop_idx += 3
+    def _process_peak_pair(self, s1: int) -> None:
+        """Try each possible S2 once, preferring the nearer peak unless it looks weak."""
+        state = self.state
+        following = state.all_peaks[state.loop_idx + 1:state.loop_idx + 3]
+        reason = self.pairing_engine.prefer_second_candidate(state) if len(following) == 2 else None
+        order = (1, 0) if reason else range(len(following))
+        ratio = self._calculate_pairing_ratio()
+        for offset in order:
+            s2 = following[offset]
+            accepted, steps, prominence = self.pairing_engine.attempt_pair(state, s1, s2, ratio)
+            if not offset:
+                # A lone S1's diagnostic always explains rejection of its immediate neighbor.
+                adjacent_steps = steps
+            if accepted:
+                sections = []
+                if offset:
+                    kind = "lookahead" if reason else "skip_one"
+                    sections.append({"type": kind, "text": reason or
+                                     "Paired S1 with peak after next (middle labeled as noise)."})
+                    state.peak_classifications[following[0]] = {
+                        "peak_type": PeakType.NOISE.value,
+                        "sections": [{"type": kind, "text": reason or "Skipped as noise (S2 was next peak)."}],
+                        "label_scores": label_scores_noise_middle_structural(),
+                    }
+                sections.extend([
+                    {"type": "confidence_trace", "steps": steps},
+                    {"type": "prominence", "details": prominence},
+                ])
+                self._accept_pair(s1, s2, sections, extract_pairing_final_confidence_from_steps(steps))
+                state.loop_idx += 2 + offset
                 return
 
-        record_s1_outcome(self.state, current_time_sec, False, self.params)
-        self._classify_lone_peak(current_peak_idx, steps)
-        self.state.loop_idx += 1
+        record_s1_outcome(state, s1 / self.sample_rate, False, self.params)
+        self._classify_lone_peak(s1, adjacent_steps)
+        state.loop_idx += 1
+
+    def _accept_pair(self, s1: int, s2: int, sections: List[Dict[str, Any]], confidence: float) -> None:
+        state = self.state
+        state.candidate_beats.append(s1)
+        state.paired_s2[int(s1)] = int(s2)
+        _append_s1_s2_interval(state, (s2 - s1) / self.sample_rate, self.params)
+        _append_s1_s2_contractility(
+            state, s1, s2, self.audio_envelope, state.trough_indices, self.sample_rate, self.params
+        )
+        record_s1_outcome(state, s1 / self.sample_rate, True, self.params)
+        state.peak_classifications[s1] = {
+            "peak_type": PeakType.S1_PAIRED.value,
+            "sections": sections,
+            "label_scores": label_scores_paired_s1(confidence),
+        }
+        state.peak_classifications[s2] = {
+            "peak_type": PeakType.S2_PAIRED.value,
+            "sections": sections,
+            "label_scores": label_scores_paired_s2(confidence),
+        }
 
     def _append_bpm_history(self):
         """When no pass 1 prior: update long_term_bpm from last R-R (pass 1 run). Then append (time, bpm) for plotting."""
-        if self.state.pass1_bpm_prior is None and len(self.state.candidate_beats) > 1:
+        if self.bpm_prior is None and len(self.state.candidate_beats) > 1:
             new_rr = (self.state.candidate_beats[-1] - self.state.candidate_beats[-2]) / self.sample_rate
             if new_rr > 0:
                 self.state.long_term_bpm = update_long_term_bpm(
@@ -279,29 +193,11 @@ class PeakClassifier:
             time_sec = self.state.candidate_beats[-1] / self.sample_rate
             self.state.long_term_bpm_history.append((time_sec, self.state.long_term_bpm))
 
-    def _build_s1_s2_pairs(self) -> List[Tuple[int, int]]:
-        """Build list of (s1_idx, s2_idx) for each paired S1→S2 (systole) from classifications (pass 2 output)."""
-        pairs: List[Tuple[int, int]] = []
-        pc = self.state.peak_classifications
-        for i, idx in enumerate(self.state.all_peaks):
-            pt = _get_peak_type_from_debug(pc.get(idx)) or ""
-            if pt != PeakType.S1_PAIRED.value:
-                continue
-            for j in range(i + 1, len(self.state.all_peaks)):
-                nxt = self.state.all_peaks[j]
-                npt = _get_peak_type_from_debug(pc.get(nxt)) or ""
-                if npt == PeakType.S2_PAIRED.value:
-                    pairs.append((int(idx), int(nxt)))
-                    break
-                if PeakType.is_s1(npt):
-                    break
-        return pairs
-
     def _finalize_results(self) -> Tuple[np.ndarray, np.ndarray, Dict]:
         """Finalizes and returns the analysis results."""
-        final_peaks = np.array(sorted(list(dict.fromkeys(self.state.candidate_beats))))
+        final_peaks = np.asarray(self.state.candidate_beats, dtype=np.intp)
         self.state.analysis_data["peak_classifications"] = self.state.peak_classifications
-        self.state.analysis_data["s1_s2_pairs"] = self._build_s1_s2_pairs()
+        self.state.analysis_data["s1_s2_pairs"] = list(self.state.paired_s2.items())
         if self.state.long_term_bpm_history:
             lt_bpm_times, lt_bpm_values = zip(*self.state.long_term_bpm_history)
             # Canonical Pass 2 belief BPM representation: dense raster (dt=0.05s).
@@ -430,18 +326,7 @@ class PeakClassifier:
         )
 
         # --- 2. Absolute prominence guardrail ---
-        # Track only high-quality S1s (avoid contaminating reference with noise)
-        recent_s1_types = [self.state.peak_classifications.get(idx, {}).get("peak_type")
-                        for idx in self.state.candidate_beats[-20:]]  # Last 20 beats
-        dc = self.state.peak_prominence_detail_cache
-        recent_prominences = [
-            float(dc[idx]["prominence"])
-            if dc is not None and idx in dc
-            else calculate_peak_prominence(idx, self.audio_envelope, self.state.trough_indices)
-            for idx, typ in zip(self.state.candidate_beats[-20:], recent_s1_types)
-            if typ in (PeakType.S1_PAIRED.value, PeakType.LONE_S1_VALIDATED.value)
-        ]
-
+        recent_prominences = recent_s1_prominences(self.state, self.audio_envelope, 20)
         if len(recent_prominences) >= 5:  # Need minimum history
             # Top 20% quartile as reference (robust to outliers)
             reference_prominence = np.percentile(recent_prominences, 80)
@@ -449,7 +334,7 @@ class PeakClassifier:
                 current_peak_idx,
                 self.audio_envelope,
                 self.state.trough_indices,
-                detail_cache=dc,
+                detail_cache=self.state.peak_prominence_detail_cache,
             )
 
             # Penalty if <40% of reference S1 prominence (adaptive threshold)
@@ -466,7 +351,7 @@ class PeakClassifier:
                 )
 
         # --- 3. Forward check ---
-        current_peak_all_peaks_idx = np.searchsorted(self.state.all_peaks, current_peak_idx)
+        current_peak_all_peaks_idx = self.state.loop_idx
         if current_peak_all_peaks_idx < len(self.state.all_peaks) - 1:
             next_raw_peak_idx = self.state.all_peaks[current_peak_all_peaks_idx + 1]
             forward_interval_sec = (next_raw_peak_idx - current_peak_idx) / self.sample_rate

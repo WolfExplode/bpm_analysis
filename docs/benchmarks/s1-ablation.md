@@ -29,6 +29,26 @@ sample, all state boundaries matched exactly. The 65 files took 14.60 s before a
 while five longer manual files took 7.01 → 6.85 s. This was one paired timing run,
 with a warm-up file excluded. Wall time varies with machine load.
 
+## Follow-up simplification
+
+We ran the default pipeline on the same 3,945 recordings before and after
+simplifying the pairing logic, using commit `72acc03` as the baseline.
+Every file matched on final S1 sample indices, S1/S2 pairs, state names and
+boundary samples, the Pass 1 curve, Pass 2 belief BPM, Pass 3 BPM prior, BPM
+summary and peak and recovery times. This preserves the S1 scores below.
+The comparison excludes tooltip text and boundary metadata.
+
+* A weak middle peak changes which S2 candidate is tried first. The old
+  interval-specific lookahead was a subset of the prominence rule and could
+  retry an identical rejected pair. Each candidate is now evaluated at most once.
+* Accepted pairs are recorded directly for stability scoring and downstream
+  output. The detector no longer reconstructs them from debug labels.
+* The timing and prominence ratio scores share one piecewise linear calculation
+  with separate parameters. Both measured phase durations use the same routine.
+* Pass 2 samples the Pass 1 BPM curve once at all candidate times. Internal
+  callers of `PeakClassifier` now supply the curve as `pass1_bpm` instead of
+  the former `pass1_bpm_prior` callback. The public analysis entry point is unchanged.
+
 ## Accuracy tradeoffs
 
 S1 micro-F1 in percent at ±100 ms. Group F is included in PhysioNet.

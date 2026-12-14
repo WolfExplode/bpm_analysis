@@ -51,11 +51,6 @@ def _get_peak_type_from_debug(entry) -> str:
     return ""
 
 
-def _is_s1_paired_debug(entry) -> bool:
-    """Returns True if a debug entry represents a paired S1."""
-    return _get_peak_type_from_debug(entry) == PeakType.S1_PAIRED.value
-
-
 def format_debug_entry(debug_entry: Dict) -> List[str]:
     """
     Converts a structured debug entry into a list of human-readable lines.
