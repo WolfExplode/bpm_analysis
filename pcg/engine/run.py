@@ -25,7 +25,7 @@ from .audio_preprocessing import DebugAudioSink, preprocess_audio
 from .noise_segments import compute_noise_event_segments
 from .config import param, validate_params
 from .time_utils import dense_time_grid, rasterize_timeseries_linear, STANDARD_DT_SEC
-from .classifier import PeakClassifier
+from .classifier import PeakCandidates, PeakClassifier
 from .sound_classifier import apply_s1_classifier
 from .frame_model import FRAME_RATE, analyse_frames
 from .traces import LANE_SCORES, ROLE_S1, ROLE_S2, emit_trace
@@ -207,10 +207,10 @@ def _run_springer_mode(
 def _run_pass1(audio_envelope: np.ndarray, sample_rate: int, params: Dict,
                noise_floor: pd.Series, troughs: np.ndarray,
                start_bpm_hint: Optional[float],
-               ) -> Tuple[float, Optional[float], Optional[float], np.ndarray, Optional[Dict], Dict]:
+               ) -> Tuple[float, Optional[float], Optional[float], np.ndarray, Optional[Dict], Dict, PeakCandidates]:
     """
     Runs pass 1 (high-confidence anchor-finding) to estimate global BPM and find the recovery phase.
-    Returns (start_bpm, peak_bpm_time_sec, recovery_end_time_sec, anchor_beats, pass1_bpm, pass1_analysis_data).
+    Returns (start_bpm, peak_bpm_time_sec, recovery_end_time_sec, anchor_beats, pass1_bpm, pass1_analysis_data, candidates).
     pass1_bpm is the canonical curve (outlier-filtered + light Gaussian smoothing) used for prior and all plots, or None if insufficient data.
     """
     logging.info("--- STAGE 2: Pass 1 — high-confidence anchor beats ---")
@@ -246,7 +246,7 @@ def _run_pass1(audio_envelope: np.ndarray, sample_rate: int, params: Dict,
             params,
         )
 
-    return start_bpm, peak_bpm_time_sec, recovery_end_time_sec, anchor_beats, pass1_bpm, pass1_analysis_data
+    return start_bpm, peak_bpm_time_sec, recovery_end_time_sec, anchor_beats, pass1_bpm, pass1_analysis_data, classifier.candidates
 
 
 def _build_pass1_bpm_prior(
@@ -469,7 +469,7 @@ def _run_algorithm_pass(
     else:
         # ── Native multi-pass pipeline ────────────────────────────────────────────
         _ui("Pass 1: detecting anchor beats...")
-        start_bpm, peak_time, recovery_time, anchor_beats, pass1_bpm, pass1_analysis_data = _run_pass1(
+        start_bpm, peak_time, recovery_time, anchor_beats, pass1_bpm, pass1_analysis_data, candidates = _run_pass1(
             algorithm_envelope, sample_rate, params, noise_floor, troughs, start_bpm_hint
         )
         _attach_envelopes(pass1_analysis_data, envelopes)
@@ -501,6 +501,7 @@ def _run_algorithm_pass(
             peak_time,
             recovery_time,
             pass1_bpm_prior=pass1_bpm_prior,
+            candidates=candidates,
         )
         s1_peaks, all_raw_peaks, analysis_data = classifier.classify_peaks()
         if param(params, "enable_s1_classifier"):

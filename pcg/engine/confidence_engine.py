@@ -13,7 +13,6 @@ Section map (Ctrl+F the section title to jump)
 """
 
 import numpy as np
-import pandas as pd
 from dataclasses import dataclass, field
 from typing import List, Dict, Tuple, Optional, Any, Callable
 from .config import param
@@ -38,22 +37,16 @@ class AnalysisState:
     Holds all mutable state used by the peak classification loop.
 
     Attributes:
-        dynamic_noise_floor: Rolling estimate of the background noise floor at each sample,
-            derived from sanitized audio troughs. Used to threshold peaks and compute
-            peak "strength" relative to the local noise environment.
         trough_indices: Indices of sanitized troughs in the audio envelope. These anchor
             prominence calculations by defining the key cols around each peak.
         all_peaks: Indices of all raw peaks above the dynamic height threshold before
             any S1/S2/Noise classification or correction passes.
-        smoothed_dev_series: Time-indexed series of normalized peak-to-peak amplitude
-            deviations, smoothed over time. This captures rhythm stability and is used
-            as context when reasoning about sudden changes in the waveform.
         long_term_bpm: BPM value used when computing expected systole (S1→S2) and R-R intervals.
             Set each iteration from the pass 1 BPM prior (time-varying) when available;
-            otherwise the initial start_bpm and not updated.
+            otherwise updated from accepted beat intervals.
         analysis_data: Bag of analysis artifacts that downstream plotting/reporting
             relies on (e.g., `dynamic_noise_floor_series`, `trough_indices`,
-            `deviation_series`, `peak_classifications`, `pass2_lt_bpm_times`, `pass2_lt_bpm`).
+            `peak_classifications`, `pass2_lt_bpm_times`, `pass2_lt_bpm`).
         candidate_beats: Sample indices of peaks that have been accepted as S1 heartbeats
             (either paired S1 or validated Lone S1) during the main loop.
         peak_classifications: Mapping from raw peak index to a structured record
@@ -62,8 +55,6 @@ class AnalysisState:
             not calibrated probabilities. Used by pass 3+, FFT ranking, debug, and plot tooltips.
         long_term_bpm_history: Sequence of `(time_sec, bpm)` tuples for plotting (BPM trend).
         pass1_bpm_prior: Optional callable time_sec -> bpm from the pass 1 curve.
-        sorted_troughs: Sorted list of trough indices mirroring `trough_indices`,
-            kept in list form for fast neighbor lookups and iteration.
         loop_idx: Current index into `all_peaks` for the main classification loop. This
             is the loop counter that drives progression through raw peaks.
         s1_s2_interval_history: Rolling window of the last N accepted systole (S1→S2) intervals
@@ -74,23 +65,20 @@ class AnalysisState:
             contractility expectation once enough paired beats have been observed.
         recent_s1_outcomes: (time_sec, was_paired) for each S1 we decided on; used to
             compute pair rate in the last N seconds for blending history vs BPM expected.
-        noise_floor_values: Same noise floor as dynamic_noise_floor, as a contiguous float64
+        noise_floor_values: Rolling noise floor as a contiguous float64
             array indexed by sample (avoids pandas iloc in hot loops).
         peak_prominence_detail_cache: Optional precomputed prominence details for raw peak indices.
     """
 
-    dynamic_noise_floor: pd.Series
     noise_floor_values: np.ndarray
     trough_indices: np.ndarray
     all_peaks: np.ndarray
-    smoothed_dev_series: pd.Series
     long_term_bpm: float
     analysis_data: Dict[str, Any] = field(default_factory=dict)
     candidate_beats: List[int] = field(default_factory=list)
     peak_classifications: Dict[int, Dict[str, Any]] = field(default_factory=dict)
     long_term_bpm_history: List[Tuple[float, float]] = field(default_factory=list)
     pass1_bpm_prior: Optional[Callable[[float], float]] = None
-    sorted_troughs: List[int] = field(default_factory=list)
     loop_idx: int = 0
     s1_s2_interval_history: List[float] = field(default_factory=list)  # Last N accepted systole (S1→S2) intervals (sec)
     s1_s2_contractility_history: List[float] = field(default_factory=list)  # Last N accepted S1/S2 prominence ratios for expected contractility

@@ -9,6 +9,7 @@ from scipy.special import expit
 
 from .frame_model import FRAME_RATE, peak_features, recording_evidence, s1_frame_peaks
 from .peak_utils import PeakType
+from .phase_model import phase_features
 
 
 def _rhythm_features(times, level, incumbent, shape):
@@ -95,31 +96,50 @@ def sound_features(peaks, envelope, sample_rate, first_sounds, frame_probs=None)
     return np.column_stack(features)
 
 
-@lru_cache(maxsize=1)
-def _model():
-    with np.load(Path(__file__).with_name("s1_classifier.npz"), allow_pickle=False) as data:
+@lru_cache(maxsize=2)
+def _model(filename="s1_classifier.npz"):
+    with np.load(Path(__file__).with_name(filename), allow_pickle=False) as data:
         return {name: data[name] for name in data.files}
 
 
 def classify_sounds(peaks, envelope, sample_rate, first_sounds, frame_probs=None):
     """Predict S1 log odds with the trained additive ensemble of shallow trees."""
     features = sound_features(peaks, envelope, sample_rate, first_sounds, frame_probs)
-    model = _model()
-    rows = np.arange(len(peaks))
-    scores = np.full(len(peaks), model["bias"].item())
+    return _tree_scores(features, _model())
+
+
+def _tree_scores(features, model):
+    """Traverse every tree together, bounding temporary memory on long recordings."""
+    trees = np.arange(len(model["feature"]))
     missing_left = model.get("missing_left")
-    for tree in range(len(model["feature"])):
-        node = np.zeros(len(peaks), dtype=np.intp)
+    scores = np.empty(len(features))
+    for start in range(0, len(features), 512):
+        batch = features[start:start + 512]
+        rows = np.arange(len(batch))[:, None]
+        node = np.zeros((len(batch), len(trees)), dtype=np.intp)
         for _ in range(model["depth"].item()):
-            feature = model["feature"][tree, node]
-            value = features[rows, np.maximum(feature, 0)]
-            left = value <= model["threshold"][tree, node]
+            feature = model["feature"][trees, node]
+            value = batch[rows, np.maximum(feature, 0)]
+            left = value <= model["threshold"][trees, node]
             if missing_left is not None:
-                left = np.where(np.isnan(value), missing_left[tree, node].astype(bool), left)
-            child = np.where(left, model["left"][tree, node], model["right"][tree, node])
+                left = np.where(np.isnan(value), missing_left[trees, node].astype(bool), left)
+            child = np.where(left, model["left"][trees, node], model["right"][trees, node])
             node = np.where(feature < 0, node, child)
-        scores += model["value"][tree, node]
+        # Accumulate in training order including the bias, preserving exact scores.
+        bias = np.full(len(batch), model["bias"].item())
+        terms = np.column_stack((bias, model["value"][trees, node]))
+        scores[start:start + len(batch)] = np.add.accumulate(terms, axis=1)[:, -1]
     return scores
+
+
+def _combine_phase_scores(times, spectra, probabilities, scores):
+    """Trust the spectral phase model most when the original classifier is uncertain."""
+    weight = np.clip((11 - np.mean(np.abs(scores))) / 5, 0.0, 0.75)
+    if weight == 0:
+        return scores
+    features = phase_features(times, spectra, probabilities)
+    phase = _tree_scores(features, _model("phase_model.npz"))
+    return scores + weight * (phase - scores)
 
 
 def _decode_cycles(times, scores):
@@ -214,6 +234,7 @@ def refine_s1_candidates(raw_peaks, envelope, sample_rate, first_sounds, pairs, 
     times = peaks / float(sample_rate)
     if frame_spectra is not None and frame_probs is not None:
         scores = scores + recording_evidence(times, frame_spectra, frame_probs)
+        scores = _combine_phase_scores(times, frame_spectra, frame_probs, scores)
     selected = peaks[_decode_cycles(times, scores)]
     if len(selected) < 2:
         return None

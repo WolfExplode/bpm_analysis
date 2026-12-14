@@ -977,6 +977,18 @@ def _dense_raster_from_points(
 # Noise repair — clear state labels inside HF-noise windows and rebuild
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _frequent_s1_noise_overlap(boundaries, intervals, n_samples):
+    """Avoid interpolating over repeated acoustic beats that trip the HF gate."""
+    sounds = [(a, b) for a, b, state, _ in boundaries if state == "S1"]
+    if len(sounds) < 8:
+        return False
+    merged = _merge_sorted_intervals(intervals)
+    if merged and merged[0][0] == 0:
+        merged = merged[1:]  # Same exemption as the repair pass.
+    flagged = sum(_span_intersects_merged_noise(a, b, merged, n_samples) for a, b in sounds)
+    return flagged >= 0.25 * len(sounds)
+
+
 def _pass3_clear_states_in_hf_noise(
     state_labels: np.ndarray,
     state_boundaries: List[Tuple],
@@ -2502,6 +2514,11 @@ def run_pass3_correction(
     _gap_apply = bool(param(params, "pass3_enable_gap_state_insert"))
     _gap_calc = bool(param(params, "pass3_calculate_large_gaps"))
     _did_noise_repair = bool(_noise_repair_on and noise_ivs_final)
+    if _did_noise_repair and learned_phase and _frequent_s1_noise_overlap(
+        state_boundaries, noise_ivs_final, n_samples
+    ):
+        _did_noise_repair = False
+        analysis_data["pass3_noise_repair_skipped"] = "frequent S1 overlap"
 
     # Always compute and store measured curves from the initially-painted boundaries.
     # These are the canonical "before repair" curves (repairs may modify boundaries later).

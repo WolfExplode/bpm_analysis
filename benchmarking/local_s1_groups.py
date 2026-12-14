@@ -1,0 +1,53 @@
+"""Report overlapping manual recording subsets for the unified S1 study."""
+
+import argparse
+from pathlib import Path
+import re
+import sys
+
+import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
+
+from .fit_ablation import CACHE, manual_training
+from .summarize_s1_study import read_results, report
+
+
+def subgroups(name, fitted, labels, windows):
+    """Group whole files. Never use these groups as model inputs."""
+    split = "training" if name in fitted else "unseen"
+    yield split
+    groups = set()
+    if re.search("exercise|bike|workout|jogging|運動|运动", name, re.I):
+        groups.add("exercise")
+    for start, end in windows:
+        rr = np.diff(labels[(labels >= start) & (labels <= end)])
+        if len(rr) < 16:
+            continue
+        if (abs(np.diff(np.log(rr))) > np.log(1.25)).sum() >= 3:
+            groups.add("irregular")
+        chunks = sliding_window_view(rr, 16)
+        left, right = (np.median(part, axis=1) for part in np.split(chunks, 2, axis=1))
+        if np.any(np.maximum(left, right) >= 1.2 * np.minimum(left, right)):
+            groups.add("transition")
+    for group in sorted(groups):
+        yield group
+        if split == "unseen":
+            yield split + "-" + group
+
+
+def subsets(rows):
+    fitted = {p.stem for p in manual_training()}
+    for (group, name), scores in rows.items():
+        if group != "manual":
+            continue
+        with np.load(CACHE / group / (name + ".npz")) as d:
+            for key in subgroups(name, fitted, d["labels"], d["windows"]):
+                yield (key, name), scores
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input", type=Path)
+    args = parser.parse_args()
+    # A recording can be in several groups. Suppress the duplicate pooled row.
+    report(dict(subsets(read_results([args.input]))), sys.stdout, include_totals=False)

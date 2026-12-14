@@ -71,9 +71,6 @@ class AnalysisData(TypedDict, total=False):
     trough_indices: np.ndarray
     """Sample indices of detected inter-peak troughs (int64 array)."""
 
-    deviation_series: np.ndarray
-    """Smoothed amplitude deviation series, same length as bandpass_envelope."""
-
     peak_classifications: dict
     """Per-peak classification result dict. Keys are sample indices (int). Values are
     dicts with keys: label (str), confidence (float), s1_prominence, s2_prominence, etc."""

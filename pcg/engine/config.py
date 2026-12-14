@@ -114,9 +114,6 @@ DEFAULT_PARAMS = {
     "noise_prominence_threshold": 0.35,   # Peaks below this ratio are "suspect noise"
     "enable_lookahead_skipping": True,    # Enable/disable lookahead skipping
 
-    # --- 4.2. Amplitude-Based Confidence Model ---
-    "deviation_smoothing_factor": 0.05,   # Smoothing applied to the peak-to-peak amplitude deviation series.
-
     # --- 4.3. Physiology-Based Confidence Adjustment ---
     "stability_history_window": 20,         # Number of recent beats used to determine rhythm stability.
     "stability_confidence_floor": 0.7,      # I Adjusted This✔ At 0% pairing success, confidence is multiplied by this.

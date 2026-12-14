@@ -185,6 +185,20 @@ S1-to-S2 delay from complete cycles and checks for S2 near that delay. It skips 
 timing check when the 90th percentile of beat intervals exceeds 1.25 times the 10th.
 Together these adjustments can change a candidate's score by at most ±1.
 
+A second tree ensemble compares the attack, centre and decay of neighbouring sounds
+across three frequency bands, plus the timing of alternating candidates. It contributes
+up to 75% of the combined score when the first classifier is uncertain. Pass 3 keeps
+the observed timeline when high-frequency noise flags overlap at least a quarter of
+eight or more S1s. This guard applies only when the learned classifier ran.
+
+Run `python -m benchmarking.train_phase_model` to reproduce `pcg/engine/phase_model.npz`
+from CirCor. See the [phase discrimination benchmark](docs/benchmarks/phase-discrimination.md)
+for the training split, ablation and remaining failure cases. See the
+[35-configuration S1 study](docs/benchmarks/s1-ablation.md) for comparisons of
+the individual passes, single-model alternatives and the verified implementation cleanup.
+The [unified classifier follow-up](docs/benchmarks/local-s1.md) evaluates local timing
+and acoustic templates on exercise, irregular rhythms and tempo changes.
+
 `benchmarking/run_benchmark.py` reports predicted S1s inside spans marked noisy, or
 in time no Annotation span covers, as unscored rather than as errors.
 
