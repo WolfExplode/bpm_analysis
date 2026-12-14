@@ -374,7 +374,8 @@ class Workspace(QtWidgets.QWidget):
         self.range_btn.setToolTip("Re-detect the selected audio with Springer or Native and update its Annotation")
         self.cancel_btn = QtWidgets.QPushButton("Cancel", clicked=self.cancel_analysis)
         self.cancel_btn.hide()
-        self.flip_btn = KeyButton("Flip S1/S2 after playhead", clicked=self.flip_after_playhead)
+        self.flip_btn = KeyButton("Flip S1/S2 after playhead", clicked=self.flip_at_playhead)
+        self.flip_btn.setToolTip("Ctrl+click to flip S1/S2 before the playhead.")
         self.source_btn = KeyButton("", "T", clicked=self.toggle_source)
         self.source_btn.setToolTip("Switch between the original and the band-passed audio")
         self._show_source("Audio loading…", enabled=False)
@@ -1826,10 +1827,12 @@ class Workspace(QtWidgets.QWidget):
             self.selected = None
             self.doc.apply(lambda s: an.relabel(s, target))
 
-    def flip_after_playhead(self) -> None:
+    def flip_at_playhead(self) -> None:
         if self.doc is not None:
             t = self.player.position
-            self.doc.apply(lambda s: an.flip_after(s, t))
+            ctrl = QtWidgets.QApplication.keyboardModifiers() & QtCore.Qt.KeyboardModifier.ControlModifier
+            flip = an.flip_before if ctrl else an.flip_after
+            self.doc.apply(lambda s: flip(s, t))
 
     def replace_region_from_algorithm(self) -> None:
         if self.doc is None or self.region is None:

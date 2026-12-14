@@ -59,6 +59,13 @@ def test_relabel_and_flip_after():
     assert [s.kind for s in spans] == [S2, S2, S2, S1]
 
 
+def test_flip_before_and_after_split_at_sound_start():
+    spans = (Span(S1, 0, 1), Span(NOISY, 1, 2), Span(S2, 2, 3), Span(S1, 3, 4))
+    assert [s.kind for s in an.flip_before(spans, 3)] == [S2, NOISY, S1, S1]
+    assert [s.kind for s in an.flip_after(spans, 3)] == [S1, NOISY, S2, S2]
+    assert an.flip_before(spans, 2.5) == an.flip_before(spans, 3)
+
+
 def test_delete_and_span_at():
     spans = an.place_sound((), S1, 1, 0.1, DUR)
     assert an.span_at(spans, 1.02) == spans[0]

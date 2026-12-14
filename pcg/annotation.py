@@ -17,7 +17,7 @@ import json
 import os
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -174,9 +174,18 @@ def relabel(spans: Spans, span: Span) -> Spans:
 
 def flip_after(spans: Spans, t: float) -> Spans:
     """Swap S1 <-> S2 for every sound starting at or after t."""
+    return _flip_sounds(spans, lambda s: s.start >= t - _EPS)
+
+
+def flip_before(spans: Spans, t: float) -> Spans:
+    """Swap S1 <-> S2 for every sound starting before t."""
+    return _flip_sounds(spans, lambda s: s.start < t - _EPS)
+
+
+def _flip_sounds(spans: Spans, matches: Callable[[Span], bool]) -> Spans:
     return tuple(
         replace(s, kind=S2 if s.kind == S1 else S1, origin=ORIGIN_HAND)
-        if s.kind in SOUNDS and s.start >= t - _EPS else s
+        if s.kind in SOUNDS and matches(s) else s
         for s in spans
     )
 
