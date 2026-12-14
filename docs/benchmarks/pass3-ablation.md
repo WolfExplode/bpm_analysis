@@ -1,5 +1,41 @@
 # Pass 3 rule ablation
 
+## Simplification check, 2026-12-14
+
+We compared commit `14aec8d` with the simplified Pass 3 using the default
+end-to-end pipeline. Both runs used the same recordings, live manual annotations
+from `inputs` and cached public references from the [S1 study](s1-ablation.md).
+The table shows S1 micro-F1 for both runs. Group F is included in PhysioNet.
+
+| Set | Files | ±100 ms | ±60 ms | Files with changed S1 peaks |
+|---|---:|---:|---:|---:|
+| Manual | 105 | 99.701% | 99.653% | 0 |
+| CirCor | 862 | 96.259% | 95.242% | 0 |
+| PhysioNet 2016 | 2,873 | 97.938% | 97.261% | 0 |
+| Group F | 108 | 86.668% | 82.463% | 0 |
+| PASCAL A | 20 | 88.298% | 86.702% | 0 |
+| PASCAL B | 85 | 80.949% | 80.490% | 0 |
+| All | 3,945 | 98.302% | 97.812% | 0 |
+
+At 100 ms both versions matched 55,954 of 56,136 manual S1s, with 182
+misses and 154 extras. The previous 99.751% used 56,211 references.
+Only `0336-Vian-Bike-Exercise` changed counts between those evaluations.
+The older S1 study cache also predates the July 15 correction.
+
+Every recording matched on counts at both tolerances, final S1 samples,
+S1/S2 pairs, state names and boundary samples, BPM curves and summary,
+peak and recovery times, measured phase curves and gap overlays. This
+comparison excludes tooltip metadata and the retired intermediate curves.
+
+We removed synthetic gap insertion and snapping, retiring
+`pass3_enable_gap_state_insert`, `pass3_gap_insert_max_sec`,
+`pass3_enable_gap_snap_to_peaks` and `pass3_gap_snap_window_ms`.
+Use `pass3_measured_phase_final_*` in place of `pass3_measured_phase_for_gap_insert_*`
+for the default pipeline. Gap detection only produces plot diagnostics.
+Noise repair still rebuilds states and the fallback phase decoder is unchanged.
+
+## Historical rule comparison
+
 Pass 3 rules were written before the S1 classifier and frame model chose the beats. Each
 rule that can change the reported S1s was switched off in turn and scored on four
 benchmarks with the EPHNOGRAM-trained models. The Pass 3 phase decision was not tested:

@@ -1,4 +1,4 @@
-"""Characterization tests for the pure helpers in correction.py (Pass 3).
+"""Characterization tests for timeline construction and interpolation (Pass 3).
 
 These lock current behavior of the deterministic geometry/interval/interp
 helpers so the Pass-3 logic can be refactored or split into modules safely.
@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from pcg.engine import correction as corr
+from pcg.engine import correction as corr, pass3_curves
 
 
 # --- interval utilities -----------------------------------------------------
@@ -53,15 +53,15 @@ def test_noise_sample_intervals_guards():
 def test_interp_piecewise_linear_basic_and_edges():
     t = np.array([0.0, 10.0])
     y = np.array([0.0, 100.0])
-    assert corr._interp_piecewise_linear(5.0, t, y) == pytest.approx(50.0)
-    assert corr._interp_piecewise_linear(-5.0, t, y) == pytest.approx(0.0)    # left clamp
-    assert corr._interp_piecewise_linear(20.0, t, y) == pytest.approx(100.0)  # right clamp
+    assert pass3_curves._interp_piecewise_linear(5.0, t, y) == pytest.approx(50.0)
+    assert pass3_curves._interp_piecewise_linear(-5.0, t, y) == pytest.approx(0.0)    # left clamp
+    assert pass3_curves._interp_piecewise_linear(20.0, t, y) == pytest.approx(100.0)  # right clamp
 
 
 def test_interp_piecewise_linear_guards():
-    assert corr._interp_piecewise_linear(5.0, np.array([1.0]), np.array([1.0])) is None
-    assert corr._interp_piecewise_linear(5.0, np.array([0.0, 1.0]), np.array([1.0])) is None
-    assert corr._interp_piecewise_linear(5.0, None, None) is None
+    assert pass3_curves._interp_piecewise_linear(5.0, np.array([1.0]), np.array([1.0])) is None
+    assert pass3_curves._interp_piecewise_linear(5.0, np.array([0.0, 1.0]), np.array([1.0])) is None
+    assert pass3_curves._interp_piecewise_linear(5.0, None, None) is None
 
 
 def test_bpm_at_time_accepts_tuple_dict_series():
@@ -233,3 +233,51 @@ def test_decide_phase_rekeys_meta_to_the_decided_cycles(monkeypatch):
     ]
     relabelled = out[4][3]["reasoning"]["notes"]
     assert relabelled == ["Phase decision relabelled S2 → S1."]
+
+
+def test_gap_overlay_is_display_only():
+    from pcg.engine.config import DEFAULT_PARAMS
+
+    peaks = np.array([100, 400, 700, 1600, 1900, 2200])
+    envelope = np.zeros(2500)
+    envelope[100:2400:100] = 1
+
+    def analyze(show_gaps):
+        params = dict(DEFAULT_PARAMS, pass3_calculate_large_gaps=show_gaps)
+        result, data = corr.run_pass3_correction(
+            peaks.copy(), peaks.copy(), {"s1_classifier_applied": True}, envelope, 300, params,
+        )
+        np.testing.assert_array_equal(result, peaks)
+        return data
+
+    hidden, shown = analyze(False), analyze(True)
+    assert "pass3_large_gap_windows_samples" not in hidden
+    assert shown["pass3_large_gap_windows_samples"]
+    assert 1000 in shown["pass3_gap_decision_peaks_sensitive"]
+    assert shown["pass3_state_boundaries"] == hidden["pass3_state_boundaries"]
+    np.testing.assert_array_equal(shown["pass3_state_labels"], hidden["pass3_state_labels"])
+
+
+def test_raster_handles_insufficient_data_and_invalid_bpm():
+    grid, values = pass3_curves.dense_raster([0], [60], 100, 100)
+    assert not grid.size and not values.size
+    grid, bpm = pass3_curves.dense_raster([], [], 100, 100, fallback_bpm=80)
+    np.testing.assert_array_equal(bpm, np.full(21, 80))
+    grid, bpm = pass3_curves.dense_raster([0, 0.1], [-10, 90], 15, 100, fallback_bpm=80)
+    np.testing.assert_allclose(bpm, [80, 40, 90, 90])
+
+
+def test_noise_repair_keeps_existing_s1_anchor_for_partial_cycle():
+    from pcg.engine.config import DEFAULT_PARAMS
+
+    labels = np.full(300, corr.STATE_UNKNOWN, dtype=np.int8)
+    labels[:12] = corr.STATE_S1
+    first = (0, 12, "S1", {"s1": 6})
+    labels, states = corr._pass3_rebuild_unknown_runs(
+        labels, [first], 300, None, 60.0, 300, dict(DEFAULT_PARAMS),
+    )
+    assert [name for _, _, name, _ in states] == ["S1", "systole", "S2", "diastole"]
+    for lo, hi, name, meta in states[1:]:
+        assert meta["s1"] == 6
+        assert meta["rebuild_source"] == "noise_repair"
+        assert (labels[lo:hi] == corr.STATE_LABELS_ENCODING[name]).all()

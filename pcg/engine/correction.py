@@ -2,26 +2,6 @@
 correction.py — Pass 3 cardiac-cycle correction and state-timeline generation.
 
 Entry point: run_pass3_correction().
-
-Section map (Ctrl+F the section title to jump)
------------------------------------------------
-  STATE CONSTANTS                           line ~43
-  Gap peak recovery                         line ~63
-  Boundary snapping                         line ~162
-  BPM interpolation / transient edge        line ~366
-  Hover / correction note formatters        line ~467
-  Boundary geometry (paint, overlap)        line ~513
-  Reasoning payload builder                 line ~627
-  S2 events rebuild                         line ~723
-  Noise interval utilities                  line ~758
-  BPM raster construction                   line ~822
-  Noise repair (clear + rebuild)            line ~967
-  Correction reasoning record builders     line ~1094
-  Duration series cleaning + measurement   line ~1152
-  Boundary geometry helpers (trim/interp)  line ~1312
-  Gap detection and filling                line ~1362
-  S2 seeding from Pass 2 pairs             line ~2203
-  MAIN ENTRY POINT                         line ~2276
 """
 
 import bisect
@@ -32,7 +12,8 @@ from .analysis_data_schema import AnalysisData
 
 import numpy as np
 import pandas as pd
-from scipy.signal import find_peaks, peak_prominences
+from .gap_diagnostics import gap_diagnostics
+from .pass3_curves import dense_raster, phase_durations
 from .confidence_engine import calculate_bpm_intervals
 from .hrv import median_mad_keep_mask_time_window, filter_interval_durations_by_limits
 from .config import param
@@ -57,320 +38,6 @@ STATE_LABELS_ENCODING: Dict[str, int] = {
     "diastole": STATE_DIASTOLE,
     "unknown": STATE_UNKNOWN,
 }
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Pass 3: large-gap peak recovery (debug/visualization)
-# ─────────────────────────────────────────────────────────────────────────────
-
-def _detect_sensitive_peaks_in_large_gap_windows(
-    audio_envelope: np.ndarray,
-    sample_rate: int,
-    gap_windows_samples: List[Dict[str, Any]],
-    params: Dict,
-    *,
-    prominence_quantile: Optional[float] = None,
-    height_scale_override: Optional[float] = None,
-    dynamic_noise_floor_series: Optional[pd.Series] = None,
-) -> np.ndarray:
-    """
-    Rerun a more sensitive peak detector inside Pass 3 "large gap" windows.
-
-    The recovered peaks are stored in analysis_data for plotting/debug and are also
-    consumed by _pass3_snap_rebuilt_states_to_recovered_peaks to shift synthetic S1/S2
-    boundaries onto real acoustic events after the gap fill is complete.
-    """
-    if sample_rate <= 0:
-        return np.asarray([], dtype=np.int64)
-    env = np.asarray(audio_envelope, dtype=np.float64)
-    n = int(len(env))
-    if n <= 0:
-        return np.asarray([], dtype=np.int64)
-    if not gap_windows_samples or not isinstance(gap_windows_samples, list):
-        return np.asarray([], dtype=np.int64)
-
-    min_peak_dist_samples = int(float(param(params, "min_peak_distance_sec")) * float(sample_rate))
-    min_peak_dist_samples = max(1, int(min_peak_dist_samples))
-
-    if prominence_quantile is None:
-        # No explicit quantile: fall back to the "sensitive" scan default (single source of truth).
-        q = float(param(params, "pass3_gap_recovery_peak_prominence_quantile_sensitive"))
-    else:
-        q = float(prominence_quantile)
-    q = float(np.clip(q, 0.0, 1.0))
-    if height_scale_override is None:
-        height_scale = float(param(params, "pass3_gap_recovery_height_scale"))
-    else:
-        height_scale = float(height_scale_override)
-    height_scale = float(np.clip(height_scale, 0.0, 1.0))
-
-    nf = None
-    if dynamic_noise_floor_series is not None and isinstance(dynamic_noise_floor_series, pd.Series):
-        try:
-            nf_arr = dynamic_noise_floor_series.to_numpy(dtype=np.float64, copy=False)
-            if len(nf_arr) == n:
-                nf = nf_arr
-        except Exception:
-            nf = None
-
-    out: List[int] = []
-    for w in gap_windows_samples:
-        if not isinstance(w, dict):
-            continue
-        try:
-            lo = int(w.get("start_sample", -1))
-            hi = int(w.get("end_sample", -1))
-        except Exception:
-            continue
-        lo = int(max(0, min(lo, n)))
-        hi = int(max(0, min(hi, n)))
-        if hi <= lo + 3:
-            continue
-
-        seg = env[lo:hi]
-        if seg.size < 4:
-            continue
-
-        # Prominence bar is the segment's own quantile (local adaptivity). This is
-        # deliberately permissive: faint-but-real beats in a diminished stretch only
-        # stand out *locally*, so a whole-recording bar would miss them. The job of
-        # rejecting isolated silent-pause ripple is NOT done here — it's done at the
-        # gap-decision level (see _gap_peaks_form_rhythmic_train), which requires the
-        # detected peaks to form a regular train at the local heart rate.
-        try:
-            prom_thresh = float(np.quantile(seg, q))
-        except Exception:
-            prom_thresh = 0.0
-        if not np.isfinite(prom_thresh) or prom_thresh < 0:
-            prom_thresh = 0.0
-
-        height = None
-        if nf is not None:
-            ht = nf[lo:hi] * height_scale
-            height = ht
-
-        try:
-            pk, _ = find_peaks(
-                seg,
-                height=height,
-                prominence=prom_thresh,
-                distance=min_peak_dist_samples,
-            )
-        except Exception:
-            continue
-        if pk is None or len(pk) == 0:
-            continue
-        out.extend((lo + np.asarray(pk, dtype=np.int64)).tolist())
-
-    if not out:
-        return np.asarray([], dtype=np.int64)
-    # Unique + sorted
-    out_arr = np.asarray(sorted(set(int(x) for x in out if 0 <= int(x) < n)), dtype=np.int64)
-    return out_arr
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Boundary snapping — shift rebuilt state edges to align with recovered peaks
-# ─────────────────────────────────────────────────────────────────────────────
-
-def _pass3_snap_rebuilt_states_to_recovered_peaks(
-    state_labels: np.ndarray,
-    state_boundaries: List[Tuple],
-    recovered_peaks_insensitive: np.ndarray,
-    recovered_peaks_sensitive: np.ndarray,
-    audio_envelope: np.ndarray,
-    sample_rate: int,
-    snap_window_samples: int,
-) -> Tuple[np.ndarray, List[Tuple]]:
-    """
-    Post-processing: after the gap fill is complete, shift rebuilt S1 and S2 segment
-    boundaries to align with acoustically recovered peaks where available.
-
-    "Fill first, then shift": the existing rebuild produced a valid non-overlapping
-    partition; this function makes small position adjustments on top of it. The
-    neighboring systole or diastole segment absorbs the shift on each side, so the
-    partition stays contiguous and non-overlapping by construction.
-
-    Snapping is S1-first and cycle-aware:
-      Pass 1 — all rebuilt S1 segments snap first (forward order), reserving peaks.
-      Pass 2 — rebuilt S2 segments snap to remaining unresolved peaks only, and are
-               also blocked from using any peak within snap_window_samples of the next
-               rebuilt S1 center (first right of refusal), preventing S2 from stealing
-               peaks that should anchor S1s.
-    Each recovered peak is assigned to at most one segment (tracked via used_peaks).
-
-    State segments represent durations [start, end). The center of an S1 or S2 segment
-    is only used here to locate a nearby recovered peak and compute the shift delta.
-
-    For start_after_s1 gaps, the first rebuilt segment is systole (not S1), so the kept
-    real S1 anchor before the gap is never touched by this function.
-    """
-    if (
-        (recovered_peaks_insensitive is None or len(recovered_peaks_insensitive) == 0)
-        and (recovered_peaks_sensitive is None or len(recovered_peaks_sensitive) == 0)
-    ):
-        return state_labels, state_boundaries
-
-    # NOTE: don't use `arr or []` with numpy arrays (ambiguous truth value).
-    rec_ins = np.asarray(
-        recovered_peaks_insensitive if recovered_peaks_insensitive is not None else [],
-        dtype=np.int64,
-    )
-    rec_sens = np.asarray(
-        recovered_peaks_sensitive if recovered_peaks_sensitive is not None else [],
-        dtype=np.int64,
-    )
-    n = int(len(state_labels))
-    env = np.asarray(audio_envelope, dtype=np.float64)
-    sw = int(snap_window_samples)
-
-    used_peaks: set = set()
-
-    def _snap(expected: int, exclude_near: Optional[int] = None, *, allow_sensitive: bool = False) -> Optional[int]:
-        # Due to how gap detection works, there shouldn't be any already-known raw peaks
-        # inside the gap; recovered peaks are the only candidate source here.
-        # Scoring: closest in time; tie-break by higher envelope amplitude.
-        # Recovered peaks are generated with find_peaks(distance=...) so adjacent
-        # candidates shouldn't appear — the tie-break is just a safety net.
-        lo = expected - sw
-        hi = expected + sw
-        base = rec_ins
-        if allow_sensitive and rec_sens.size:
-            # S2 can use leftover insensitive peaks plus any additional sensitive peaks.
-            base = np.unique(np.concatenate([rec_ins, rec_sens]))
-        mask = (base >= lo) & (base <= hi)
-        cands = base[mask]
-        # Exclude peaks already consumed by a prior snap.
-        cands = cands[np.array([int(c) not in used_peaks for c in cands], dtype=bool)]
-        # Exclude peaks near the next S1 center (first right of refusal for S2 snapping).
-        if exclude_near is not None:
-            cands = cands[np.abs(cands - exclude_near) > sw]
-        if len(cands) == 0:
-            return None
-        dists = np.abs(cands - expected)
-        min_d = int(np.min(dists))
-        closest = cands[dists == min_d]
-        if len(closest) == 1:
-            return int(closest[0])
-        amps = env[np.clip(closest, 0, n - 1)]
-        return int(closest[np.argmax(amps)])
-
-    def _apply_shift(i: int, snapped: int) -> bool:
-        """Shift segment i to be centered on snapped. Updates segs in place. Returns True if applied."""
-        a0, a1 = int(segs[i][0]), int(segs[i][1])
-        width = a1 - a0
-        if width <= 0:
-            return False
-        center = (a0 + a1) // 2
-        delta = snapped - center
-        if delta == 0:
-            return False
-
-        new_a0 = a0 + delta
-        new_a1 = a1 + delta  # = new_a0 + width (segment width is preserved)
-
-        # Lower bound: can't start before the previous segment ends.
-        prev_end = int(segs[i - 1][1]) if i > 0 else a0
-        new_a0 = max(prev_end, new_a0)
-        new_a1 = new_a0 + width  # re-derive after clamping start
-
-        # Upper bound: the next segment must keep at least 1 sample (systole / diastole).
-        next_end = int(segs[i + 1][1]) if i + 1 < ns else a1
-        if new_a1 >= next_end:
-            # Not enough room after the shift; keep synthetic placement.
-            return False
-
-        if new_a1 <= new_a0:
-            return False
-
-        segs[i][0] = new_a0
-        segs[i][1] = new_a1
-        name = segs[i][2]
-        new_meta = dict(segs[i][3])
-        new_meta["s1" if name == "S1" else "s2"] = snapped
-        new_meta["snapped"] = True
-        try:
-            if isinstance(new_meta.get("reasoning"), dict):
-                r = dict(new_meta["reasoning"])
-                notes = r.get("notes")
-                if not isinstance(notes, list):
-                    notes = []
-                notes = list(notes)
-                notes.append("Shifted to recovered peak at gap.")
-                r["notes"] = notes
-                new_meta["reasoning"] = r
-        except Exception:
-            pass
-        segs[i][3] = new_meta
-
-        # Adjacent segments absorb the shift on each side.
-        if i > 0:
-            segs[i - 1][1] = new_a0
-        if i + 1 < ns:
-            segs[i + 1][0] = new_a1
-        return True
-
-    # Work on a mutable copy (list-of-lists) sorted by start.
-    segs = [list(s) for s in sorted(state_boundaries, key=lambda t: int(t[0]))]
-    ns = len(segs)
-    changed = False
-
-    def _is_rebuilt(i: int) -> bool:
-        m = segs[i][3]
-        return isinstance(m, dict) and m.get("rebuild_source") in ("gap_insert", "noise_repair")
-
-    # --- Pass 1: Snap all rebuilt S1 segments first ---
-    # S1 is the primary cardiac anchor; it gets first pick of recovered peaks.
-    for i in range(ns):
-        if segs[i][2] != "S1" or not _is_rebuilt(i):
-            continue
-        center = (int(segs[i][0]) + int(segs[i][1])) // 2
-        snapped = _snap(center, allow_sensitive=False)
-        if snapped is None:
-            continue
-        if _apply_shift(i, snapped):
-            used_peaks.add(snapped)
-            changed = True
-
-    # --- Pass 2: Snap rebuilt S2 segments using only remaining peaks ---
-    # Build rebuilt S1 centers (post-Pass-1 positions) for first-right-of-refusal:
-    # any peak within snap_window_samples of a future S1 center is off-limits for S2.
-    rebuilt_s1_centers = [
-        (int(segs[i][0]) + int(segs[i][1])) // 2
-        for i in range(ns)
-        if segs[i][2] == "S1" and _is_rebuilt(i)
-    ]
-    for i in range(ns):
-        if segs[i][2] != "S2" or not _is_rebuilt(i):
-            continue
-        center = (int(segs[i][0]) + int(segs[i][1])) // 2
-        next_s1_center = next((c for c in rebuilt_s1_centers if c > center), None)
-        snapped = _snap(center, exclude_near=next_s1_center, allow_sensitive=True)
-        if snapped is None:
-            continue
-        if _apply_shift(i, snapped):
-            used_peaks.add(snapped)
-            changed = True
-
-    if not changed:
-        return state_labels, state_boundaries
-
-    new_boundaries = [tuple(s) for s in segs]
-
-    # Repaint state_labels from the updated boundary list.
-    _state_code = {
-        "S1": STATE_S1, "systole": STATE_SYSTOLE, "S2": STATE_S2, "diastole": STATE_DIASTOLE,
-    }
-    for _a0, _a1, _name, _ in new_boundaries:
-        code = _state_code.get(_name)
-        if code is None:
-            continue
-        lo = int(max(0, min(int(_a0), n)))
-        hi = int(max(0, min(int(_a1), n)))
-        if hi > lo:
-            state_labels[lo:hi] = code
-
-    return state_labels, new_boundaries
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # BPM interpolation and transient edge detection
@@ -897,82 +564,6 @@ def _build_lt_bpm_series_from_clean_rr(
     return pd.Series(y2, index=t2, dtype=float)
 
 
-def _dense_bpm_raster_from_series(
-    lt_series: Optional[pd.Series],
-    n_samples: int,
-    sample_rate: int,
-    fallback_bpm: float,
-    dt_sec: float = 0.05,
-) -> Tuple[np.ndarray, np.ndarray]:
-    """
-    Build a dense BPM raster (times, bpm_values) sampled every dt_sec across the file.
-
-    This makes the BPM prior explicit and continuous-in-time for later consumers.
-    Values are obtained by linear interpolation of lt_series with constant edge extrapolation.
-    """
-    sr = float(sample_rate)
-    if sr <= 0 or n_samples <= 0:
-        return np.asarray([], dtype=np.float64), np.asarray([], dtype=np.float64)
-    dur_sec = float(n_samples) / sr
-    if not np.isfinite(dur_sec) or dur_sec <= 0:
-        return np.asarray([], dtype=np.float64), np.asarray([], dtype=np.float64)
-    dt = float(dt_sec)
-    if not np.isfinite(dt) or dt <= 0:
-        dt = 0.05
-
-    t_grid = np.arange(0.0, dur_sec + 1e-12, dt, dtype=np.float64)
-    if lt_series is None or getattr(lt_series, "empty", True):
-        return t_grid, np.full_like(t_grid, float(fallback_bpm), dtype=np.float64)
-    try:
-        times = np.asarray(lt_series.index.values, dtype=np.float64)
-        values = np.asarray(lt_series.values, dtype=np.float64)
-        if len(times) < 2 or len(times) != len(values):
-            return t_grid, np.full_like(t_grid, float(fallback_bpm), dtype=np.float64)
-        bpm_grid = np.interp(t_grid, times, values, left=float(values[0]), right=float(values[-1])).astype(np.float64)
-        bpm_grid[~np.isfinite(bpm_grid)] = float(fallback_bpm)
-        bpm_grid[bpm_grid <= 0] = float(fallback_bpm)
-        return t_grid, bpm_grid
-    except Exception:
-        return t_grid, np.full_like(t_grid, float(fallback_bpm), dtype=np.float64)
-
-
-def _dense_raster_from_points(
-    t_points: np.ndarray,
-    y_points: np.ndarray,
-    n_samples: int,
-    sample_rate: int,
-    *,
-    dt_sec: float = 0.05,
-) -> Tuple[np.ndarray, np.ndarray]:
-    """
-    Build a dense raster (times, values) sampled every dt_sec across the file from sparse points.
-
-    Uses linear interpolation with constant edge extrapolation (np.interp).
-    Returns empty arrays when there are not enough points to interpolate (need >=2).
-    """
-    sr = float(sample_rate)
-    if sr <= 0 or n_samples <= 0:
-        return np.asarray([], dtype=np.float64), np.asarray([], dtype=np.float64)
-    dur_sec = float(n_samples) / sr
-    if not np.isfinite(dur_sec) or dur_sec <= 0:
-        return np.asarray([], dtype=np.float64), np.asarray([], dtype=np.float64)
-    dt = float(dt_sec)
-    if not np.isfinite(dt) or dt <= 0:
-        dt = 0.05
-
-    t_points = np.asarray(t_points, dtype=np.float64)
-    y_points = np.asarray(y_points, dtype=np.float64)
-    if len(t_points) < 2 or len(t_points) != len(y_points):
-        return np.asarray([], dtype=np.float64), np.asarray([], dtype=np.float64)
-
-    t_grid = np.arange(0.0, dur_sec + 1e-12, dt, dtype=np.float64)
-    order = np.argsort(t_points)
-    t_points = t_points[order]
-    y_points = y_points[order]
-    y_grid = np.interp(t_grid, t_points, y_points, left=float(y_points[0]), right=float(y_points[-1])).astype(np.float64)
-    return t_grid, y_grid
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # Noise repair — clear state labels inside HF-noise windows and rebuild
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1054,7 +645,6 @@ def _pass3_rebuild_reasoning(
     sample_rate: int,
     lo: int,
     hi: int,
-    note: str,
 ) -> Dict[str, Any]:
     """Per-phase hover payload for segments filled by state rebuild (matches cardiac strip tooltip)."""
     sr = float(sample_rate)
@@ -1070,36 +660,8 @@ def _pass3_rebuild_reasoning(
     return {
         "expected_ms": exp_ms,
         "measured_ms": meas_ms,
-        "notes": [
-            str(note),
-        ],
+        "notes": ["Regenerated in noisy region (noise repair)."],
     }
-
-
-def _pass3_noise_rebuild_reasoning(
-    phase: str,
-    ivs: Dict,
-    sample_rate: int,
-    lo: int,
-    hi: int,
-) -> Dict[str, Any]:
-    return _pass3_rebuild_reasoning(
-        phase, ivs, sample_rate, lo, hi,
-        "Regenerated in noisy region (noise repair).",
-    )
-
-
-def _pass3_gap_insert_rebuild_reasoning(
-    phase: str,
-    ivs: Dict,
-    sample_rate: int,
-    lo: int,
-    hi: int,
-) -> Dict[str, Any]:
-    return _pass3_rebuild_reasoning(
-        phase, ivs, sample_rate, lo, hi,
-        "Inserted missing cardiac cycle(s) in a large gap.",
-    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1229,23 +791,16 @@ def _measured_phase_series(
     )
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# State boundary geometry helpers (piecewise interpolation, trim, removal)
-# ─────────────────────────────────────────────────────────────────────────────
 
-def _interp_piecewise_linear(
-    t_query: float,
-    t: np.ndarray,
-    y: np.ndarray,
-) -> Optional[float]:
-    """1D linear interpolation with constant edge extrapolation; returns None if empty."""
-    if t is None or y is None or len(t) < 2 or len(t) != len(y):
-        return None
-    tq = float(t_query)
-    val = float(np.interp(tq, t, y, left=float(y[0]), right=float(y[-1])))
-    if not np.isfinite(val):
-        return None
-    return val
+def _phase_curves(boundaries, sample_rate, n_samples, noise_ivs, params):
+    """Measure both phases once per timeline and retain sparse points for the plots."""
+    curves = {}
+    for phase in ("systole", "diastole"):
+        times, durations = _measured_phase_series(phase, boundaries, sample_rate, noise_ivs, params)
+        curves[phase + "_t"] = times
+        curves[phase + "_dur"] = durations
+        curves[phase + "_times"], curves[phase] = dense_raster(times, durations, n_samples, sample_rate)
+    return curves
 
 
 def _clamp_sequential(segs: List[Tuple]) -> List[Tuple]:
@@ -1408,257 +963,6 @@ def _pass3_decide_phase(
     return new_labels, nb, n_changed
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Gap detection and filling — find and rebuild long unknown spans
-# ─────────────────────────────────────────────────────────────────────────────
-
-def _pass3_find_gap_windows(
-    state_boundaries: List[Tuple],
-    n_samples: int,
-    bpm_prior_raster: Tuple[np.ndarray, np.ndarray],
-    fallback_bpm: float,
-    sample_rate: int,
-    params: Dict,
-    audio_envelope: np.ndarray,
-    *,
-    measured_systole_t: Optional[np.ndarray] = None,
-    measured_systole_dur: Optional[np.ndarray] = None,
-    measured_diastole_t: Optional[np.ndarray] = None,
-    measured_diastole_dur: Optional[np.ndarray] = None,
-    dynamic_noise_floor_series: Optional[pd.Series] = None,
-    quiet_windows_out: Optional[List[Dict[str, Any]]] = None,
-) -> List[Dict[str, Any]]:
-    """
-    Identify candidate gap windows from state_boundaries using the richer extra-cycle
-    width test and quiet/sensitive-peak prefix trim. Does NOT mutate state_labels.
-    No wall-time duration filter is applied here — callers filter by
-    gap_region_duration_sec (> threshold for labeling path, <= threshold for insert path).
-
-    Returned dict keys per window:
-      start_sample            — trimmed gap_region_lo (after quiet prefix trim)
-      end_sample              — gap_region_hi (= source segment end, before trim)
-      source_seg_start        — original segment start (a0)
-      source_seg_end          — original segment end (a1)
-      segment_name            — phase name
-      segment_duration_sec    — wall duration of original segment
-      gap_region_duration_sec — wall duration of trimmed window
-      bpm_at_mid              — BPM at segment midpoint
-      cyc0_samples            — nominal cycle length in samples
-      n_sensitive_peaks       — sensitive peaks inside trimmed window (used to cap rebuild cycles)
-      first_sensitive_peak_sample
-      meta                    — original boundary meta dict
-      s1_right                — meta["s1_next"] if present (next S1 anchor for labeling path)
-    """
-    if n_samples <= 0 or sample_rate <= 0:
-        return []
-
-    t_r, bpm_r = bpm_prior_raster
-    t_r = np.asarray(t_r, dtype=np.float64)
-    bpm_r = np.asarray(bpm_r, dtype=np.float64)
-    if len(t_r) < 2 or len(t_r) != len(bpm_r):
-        return []
-
-    SR = float(sample_rate)
-    MAX_SCALE = 0.30  # must match _pass3_rebuild_unknown_runs
-    _q_sens = float(param(params, "pass3_gap_recovery_peak_prominence_quantile_sensitive"))
-
-    # Noise-floor gate: a candidate gap is only real if its detected peaks tower over
-    # the LOCAL noise. Real beats (even faint ones) sit ~16-110x the dynamic noise
-    # floor; isolated silent-pause ripple sits ~2-3x. A whole-recording or
-    # genuine-beat-relative threshold can't separate these (faint beats and ripple
-    # overlap in absolute prominence across files of different loudness), but the
-    # ratio to the local noise floor does — it self-normalizes per region.
-    _env_arr = np.asarray(audio_envelope, dtype=np.float64)
-    _min_prom_floor = float(param(params, "pass3_gap_min_prom_to_noise_floor"))
-    _nf_arr: Optional[np.ndarray] = None
-    if dynamic_noise_floor_series is not None and isinstance(dynamic_noise_floor_series, pd.Series):
-        try:
-            _nf_tmp = dynamic_noise_floor_series.to_numpy(dtype=np.float64, copy=False)
-            if len(_nf_tmp) == len(_env_arr):
-                _nf_arr = _nf_tmp
-        except Exception:
-            _nf_arr = None
-
-    def _peaks_clear_noise_floor(peaks: np.ndarray) -> bool:
-        """True if the peaks' median prominence is >= _min_prom_floor x local noise floor.
-        Conservatively returns True when the gate can't be evaluated (no floor / disabled)."""
-        if _min_prom_floor <= 0 or _nf_arr is None or peaks is None or len(peaks) == 0:
-            return True
-        try:
-            proms = peak_prominences(_env_arr, peaks)[0]
-            floors = _nf_arr[peaks]
-            ok = floors > 0
-            if not np.any(ok):
-                return True
-            ratio = proms[ok] / floors[ok]
-            return bool(np.nanmedian(ratio) >= _min_prom_floor)
-        except Exception:
-            return True
-
-    def _bpm_at_sample(ix: int) -> float:
-        t = float(ix) / SR
-        v = _interp_piecewise_linear(t, t_r, bpm_r)
-        if v is None:
-            return float(fallback_bpm)
-        if not np.isfinite(v) or v <= 0:
-            return float(fallback_bpm)
-        return float(v)
-
-    result: List[Dict[str, Any]] = []
-
-    for seg in state_boundaries:
-        a0, a1, name, meta = seg
-        a0 = int(max(0, min(int(a0), n_samples)))
-        a1 = int(max(0, min(int(a1), n_samples)))
-        if a1 <= a0:
-            continue
-        if name not in ("S1", "systole", "S2", "diastole"):
-            continue
-
-        seg_dur_sec = (a1 - a0) / SR
-        width = a1 - a0
-        t_mid = 0.5 * (a0 + a1) / SR
-        bpm = _bpm_at_sample(int((a0 + a1) // 2))
-        ivs = calculate_bpm_intervals(bpm, params)
-
-        s1_sec = float(ivs.get("s1_nominal", 0.040))
-        s2_sec = float(ivs.get("s2_nominal", 0.030))
-        sys_sec = _interp_piecewise_linear(t_mid, measured_systole_t, measured_systole_dur)
-        if sys_sec is None:
-            sys_sec = float(ivs.get("s1_s2_nominal", 0.300))
-        dia_sec = _interp_piecewise_linear(t_mid, measured_diastole_t, measured_diastole_dur)
-        if dia_sec is None:
-            rr_sec = 60.0 / bpm if bpm > 0 else 0.75
-            dia_sec = float(ivs.get("s2_s1_nominal", max(0.0, rr_sec - float(sys_sec))))
-        cyc0 = (
-            max(1, int(round(s1_sec * SR)))
-            + max(1, int(round(sys_sec * SR)))
-            + max(1, int(round(s2_sec * SR)))
-            + max(1, int(round(dia_sec * SR)))
-        )
-
-        min_extra = int(round((1.0 - MAX_SCALE) * float(max(1, cyc0))))
-        need_wide = max(4, min_extra)
-        if width < need_wide:
-            continue
-
-        gap_region_lo = a0
-        gap_region_hi = a1
-        gap_region_lo_orig = int(gap_region_lo)
-
-        try:
-            _pk_sens = _detect_sensitive_peaks_in_large_gap_windows(
-                audio_envelope, sample_rate,
-                [{"start_sample": int(gap_region_lo), "end_sample": int(gap_region_hi)}],
-                params,
-                prominence_quantile=_q_sens,
-                dynamic_noise_floor_series=dynamic_noise_floor_series,
-            )
-        except Exception:
-            _pk_sens = np.asarray([], dtype=np.int64)
-
-        if _pk_sens is None or len(_pk_sens) == 0:
-            if quiet_windows_out is not None:
-                try:
-                    quiet_windows_out.append({
-                        "start_sample": int(gap_region_lo_orig),
-                        "end_sample": int(gap_region_hi),
-                        "gap_region_candidate_state": str(name),
-                        "trigger": "quiet_entire_gap_region",
-                    })
-                except Exception:
-                    pass
-            continue
-
-        try:
-            first_pk_i = int(np.min(np.asarray(_pk_sens, dtype=np.int64)))
-        except Exception:
-            continue
-
-        s1_sec_nom = float(ivs.get("s1_nominal", 0.040))
-        s1_expected = max(1, int(round(s1_sec_nom * SR)))
-        pre_pad = max(0, int(s1_expected // 2))
-        new_gap_region_lo = int(first_pk_i) - int(pre_pad)
-        new_gap_region_lo = int(max(int(a0), min(int(new_gap_region_lo), int(gap_region_hi))))
-
-        if new_gap_region_lo > gap_region_lo_orig and quiet_windows_out is not None:
-            try:
-                quiet_windows_out.append({
-                    "start_sample": int(gap_region_lo_orig),
-                    "end_sample": int(new_gap_region_lo),
-                    "gap_region_candidate_state": str(name),
-                    "trigger": "trim_quiet_prefix",
-                    "first_sensitive_peak_sample": int(first_pk_i),
-                    "s1_expected_samples": int(s1_expected),
-                    "pre_pad_samples": int(pre_pad),
-                })
-            except Exception:
-                pass
-
-        gap_region_lo = int(new_gap_region_lo)
-
-        _min_feasible_samples = int(round(float(ivs.get("min_feasible_cycle", 0.24)) * SR))
-        if gap_region_hi - gap_region_lo < max(4, _min_feasible_samples):
-            continue
-
-        try:
-            _pk_sens_arr = np.asarray(_pk_sens, dtype=np.int64)
-            _in_region = _pk_sens_arr[
-                (_pk_sens_arr >= int(gap_region_lo)) & (_pk_sens_arr < int(gap_region_hi))
-            ]
-            n_sens = int(_in_region.size)
-            # The exact decision-time peaks that made this a gap (and capped its
-            # cycle count). Stored so debug/plot can show the evidence that drove
-            # the insert — the for-plot re-detection in the driver can disagree.
-            sensitive_peaks_samples = [int(x) for x in _in_region.tolist()]
-        except Exception:
-            _in_region = np.asarray([], dtype=np.int64)
-            n_sens = 0
-            sensitive_peaks_samples = []
-
-        # Noise-floor gate: if the in-region peaks don't tower over the local noise,
-        # this is silent-pause ripple, not a faint beat train — do not make it a gap
-        # (prevents phantom cardiac-cycle inserts). Record it as a quiet window.
-        if not _peaks_clear_noise_floor(_in_region):
-            if quiet_windows_out is not None:
-                try:
-                    quiet_windows_out.append({
-                        "start_sample": int(gap_region_lo),
-                        "end_sample": int(gap_region_hi),
-                        "gap_region_candidate_state": str(name),
-                        "trigger": "noise_below_floor",
-                        "n_sensitive_peaks": int(n_sens),
-                    })
-                except Exception:
-                    pass
-            continue
-
-        s1_right: Optional[int] = None
-        if isinstance(meta, dict) and meta.get("s1_next") is not None:
-            s1_right = int(meta["s1_next"])
-
-        gap_dur_sec = (gap_region_hi - gap_region_lo) / SR
-
-        result.append({
-            "start_sample": int(gap_region_lo),
-            "end_sample": int(gap_region_hi),
-            "source_seg_start": int(a0),
-            "source_seg_end": int(a1),
-            "segment_name": str(name),
-            "segment_duration_sec": float(seg_dur_sec),
-            "gap_region_duration_sec": float(gap_dur_sec),
-            "bpm_at_mid": float(bpm),
-            "cyc0_samples": int(cyc0),
-            "n_sensitive_peaks": int(n_sens),
-            "sensitive_peaks_samples": sensitive_peaks_samples,
-            "first_sensitive_peak_sample": int(first_pk_i),
-            "meta": dict(meta) if isinstance(meta, dict) else {},
-            "s1_right": s1_right,
-        })
-
-    return result
-
-
 def _pass3_rebuild_unknown_runs(
     state_labels: np.ndarray,
     state_boundaries: List[Tuple],
@@ -1671,9 +975,6 @@ def _pass3_rebuild_unknown_runs(
     measured_systole_dur: Optional[np.ndarray] = None,
     measured_diastole_t: Optional[np.ndarray] = None,
     measured_diastole_dur: Optional[np.ndarray] = None,
-    *,
-    rebuild_source: str = "noise_repair",
-    max_cycles_by_gap: Optional[Dict[Tuple[int, int], int]] = None,
 ) -> Tuple[np.ndarray, List[Tuple]]:
     """
     Fill every STATE_UNKNOWN run in *state_labels* with a scaled cardiac sequence.
@@ -1692,10 +993,8 @@ def _pass3_rebuild_unknown_runs(
     are peak *center* indices used as anchors for downstream derivation and hover display;
     they are not the segment boundaries themselves.
 
-    Rebuilt segments carry ``rebuild_source`` metadata so the UI can distinguish
-    noise repair vs gap repair on hover (and other downstream debug consumers).
-    If the gap is smaller than one minimum feasible cardiac cycle it is left
-    as STATE_UNKNOWN.
+    Rebuilt segments carry noise-repair metadata for the cardiac strip.
+    Runs shorter than four samples remain unknown.
     """
     MAX_SCALE = 0.30
     SR = float(sample_rate)
@@ -1733,16 +1032,9 @@ def _pass3_rebuild_unknown_runs(
         t_mid  = (gap_lo + gap_hi) / 2.0 / SR
         bpm    = _bpm_at_time(t_mid, lt_series, fallback_bpm)
         ivs    = calculate_bpm_intervals(bpm, params)
-        rr_sec = 60.0 / bpm
-
-        s1_sec = float(ivs.get("s1_nominal", 0.040))
-        s2_sec = float(ivs.get("s2_nominal", 0.030))
-        sys_sec = _interp_piecewise_linear(t_mid, measured_systole_t, measured_systole_dur)
-        if sys_sec is None:
-            sys_sec = float(ivs.get("s1_s2_nominal", 0.300))
-        dia_sec = _interp_piecewise_linear(t_mid, measured_diastole_t, measured_diastole_dur)
-        if dia_sec is None:
-            dia_sec = float(ivs.get("s2_s1_nominal", max(0.0, rr_sec - float(sys_sec))))
+        s1_sec, sys_sec, s2_sec, dia_sec = phase_durations(
+            t_mid, bpm, ivs, measured_systole_t, measured_systole_dur, measured_diastole_t, measured_diastole_dur,
+        )
 
         # Nominal (unscaled) phase lengths in samples.
         p0_s1  = max(1, int(round(s1_sec  * SR)))
@@ -1762,23 +1054,8 @@ def _pass3_rebuild_unknown_runs(
         best_scale = 1.0
         best_abs = 1e9
         base_len = part0 if start_after_s1 else 0
-        # Candidate K around gap_width / cyc0 (plus a few neighbors).
-        k_center = int(max(0, round(max(0.0, (gap_width - base_len) / float(max(1, cyc0)))))) if cyc0 > 0 else 0
-        # Optional safety cap: if the sensitive peak detector saw N peaks in this gap window,
-        # do not generate more than N cardiac cycles. (Computed upstream before any states are generated.)
-        k_cap = None
-        if max_cycles_by_gap is not None:
-            try:
-                k_cap = int(max_cycles_by_gap.get((int(gap_lo), int(gap_hi))))
-            except Exception:
-                k_cap = None
-        k_lo = max(0, k_center - 2)
-        k_hi = k_center + 3
-        if k_cap is not None and k_cap >= 0:
-            # Hard cap: cycles <= n_sensitive_peaks for this gap window.
-            k_lo = min(k_lo, k_cap)
-            k_hi = min(k_hi, k_cap + 1)
-        for K in range(k_lo, k_hi):
+        k_center = max(0, round((gap_width - base_len) / cyc0))
+        for K in range(max(0, k_center - 2), k_center + 3):
             pat0 = base_len + K * cyc0
             if pat0 <= 0:
                 continue
@@ -1810,95 +1087,35 @@ def _pass3_rebuild_unknown_runs(
         cursor = int(gap_lo)
         end = int(gap_hi)
 
-        # Helper to append a segment, clipped to [gap_lo, gap_hi).
-        def _emit(a0: int, a1: int, name: str, meta: Dict[str, Any]) -> None:
-            a0 = max(int(gap_lo), int(a0))
-            a1 = min(int(gap_hi), int(a1))
-            if a1 <= a0:
+        def emit(lo, hi, phase, **anchors):
+            if hi <= lo:
                 return
-            state_bound = (a0, a1, name, meta)
-            new_segs.append(state_bound)
-            if name == "S1":
-                state_labels[a0:a1] = STATE_S1
-            elif name == "systole":
-                state_labels[a0:a1] = STATE_SYSTOLE
-            elif name == "S2":
-                state_labels[a0:a1] = STATE_S2
-            elif name == "diastole":
-                state_labels[a0:a1] = STATE_DIASTOLE
+            new_segs.append((lo, hi, phase, {
+                **anchors,
+                "rebuild_source": "noise_repair",
+                "reasoning": _pass3_rebuild_reasoning(phase, ivs, sample_rate, lo, hi),
+            }))
+            state_labels[lo:hi] = STATE_LABELS_ENCODING[phase]
 
-        # The scaled phases are rounded, so the last cycle can stop a few samples short of
-        # gap_hi; starting another cycle there would paint a sliver S1 (a phantom beat).
-        # Let a diastole that leaves less than half a cycle run to gap_hi instead.
-        def _diastole_end(nominal_end: int) -> int:
-            if end - nominal_end < (p_s1 + p_sys + p_s2 + p_dia) // 2:
-                return end
-            return min(end, nominal_end)
-
-        # If we start after a kept S1, generate the remainder of that cycle:
-        # systole → S2 → diastole, then continue with full cycles.
-        current_s1_pk = anchor_s1_pk if anchor_s1_pk is not None else cursor
-        _reason = _pass3_noise_rebuild_reasoning if rebuild_source == "noise_repair" else _pass3_gap_insert_rebuild_reasoning
-        if start_after_s1 and cursor < end:
-            sys0 = cursor
-            sys1 = min(end, sys0 + p_sys)
-            s2_1 = min(end, sys1 + p_s2)
-            dia1 = _diastole_end(s2_1 + p_dia)
-            _emit(sys0, sys1, "systole", {
-                "s1": int(current_s1_pk),
-                "s2": int(sys1),
-                "rebuild_source": str(rebuild_source),
-                "reasoning": _reason("systole", ivs, sample_rate, sys0, sys1),
-            })
-            _emit(sys1, s2_1, "S2", {
-                "s1": int(current_s1_pk),
-                "s2": int(sys1),
-                "rebuild_source": str(rebuild_source),
-                "reasoning": _reason("S2", ivs, sample_rate, sys1, s2_1),
-            })
-            _emit(s2_1, dia1, "diastole", {
-                "s1": int(current_s1_pk),
-                "s2": int(sys1),
-                "s1_next": int(dia1),
-                "rebuild_source": str(rebuild_source),
-                "reasoning": _reason("diastole", ivs, sample_rate, s2_1, dia1),
-            })
-            cursor = dia1
-
-        # Otherwise, generate full cycles S1 → systole → S2 → diastole until we reach gap_hi.
-        # (We always clamp and stop exactly at gap_hi.)
+        # A retained S1 needs only the rest of its cycle. Subsequent cycles are complete.
         while cursor < end:
-            s1_pk = cursor
-            s1_end = min(end, cursor + p_s1)
-            sys_end = min(end, s1_end + p_sys)
-            s2_end = min(end, sys_end + p_s2)
-            dia_end = _diastole_end(s2_end + p_dia)
-
-            _emit(cursor, s1_end, "S1", {
-                "s1": int(s1_pk),
-                "rebuild_source": str(rebuild_source),
-                "reasoning": _reason("S1", ivs, sample_rate, cursor, s1_end),
-            })
-            _emit(s1_end, sys_end, "systole", {
-                "s1": int(s1_pk),
-                "s2": int(sys_end),
-                "rebuild_source": str(rebuild_source),
-                "reasoning": _reason("systole", ivs, sample_rate, s1_end, sys_end),
-            })
-            _emit(sys_end, s2_end, "S2", {
-                "s1": int(s1_pk),
-                "s2": int(sys_end),
-                "rebuild_source": str(rebuild_source),
-                "reasoning": _reason("S2", ivs, sample_rate, sys_end, s2_end),
-            })
-            _emit(s2_end, dia_end, "diastole", {
-                "s1": int(s1_pk),
-                "s2": int(sys_end),
-                "s1_next": int(dia_end),
-                "rebuild_source": str(rebuild_source),
-                "reasoning": _reason("diastole", ivs, sample_rate, s2_end, dia_end),
-            })
-            cursor = dia_end
+            if start_after_s1:
+                s1 = anchor_s1_pk if anchor_s1_pk is not None else cursor
+                start_after_s1 = False
+            else:
+                s1 = cursor
+                cursor = min(end, cursor + p_s1)
+                emit(s1, cursor, "S1", s1=s1)
+            s2 = min(end, cursor + p_sys)
+            dia = min(end, s2 + p_s2)
+            next_s1 = dia + p_dia
+            # Absorb rounding leftovers so they cannot create a sliver S1.
+            if end - next_s1 < (p_s1 + p_sys + p_s2 + p_dia) // 2:
+                next_s1 = end
+            emit(cursor, s2, "systole", s1=s1, s2=s2)
+            emit(s2, dia, "S2", s1=s1, s2=s2)
+            emit(dia, next_s1, "diastole", s1=s1, s2=s2, s1_next=next_s1)
+            cursor = next_s1
 
     if not new_segs:
         return state_labels, state_boundaries
@@ -1906,161 +1123,6 @@ def _pass3_rebuild_unknown_runs(
     combined = state_boundaries + new_segs
     combined.sort(key=lambda t: t[0])
     return state_labels, combined
-
-
-def _pass3_insert_missing_states_in_large_gaps(
-    state_labels: np.ndarray,
-    state_boundaries: List[Tuple],
-    n_samples: int,
-    bpm_prior_raster: Tuple[np.ndarray, np.ndarray],
-    fallback_bpm: float,
-    sample_rate: int,
-    params: Dict,
-    gap_windows: List[Dict[str, Any]],
-    *,
-    measured_systole_t: Optional[np.ndarray] = None,
-    measured_systole_dur: Optional[np.ndarray] = None,
-    measured_diastole_t: Optional[np.ndarray] = None,
-    measured_diastole_dur: Optional[np.ndarray] = None,
-    debug_windows_out: Optional[List[Dict[str, Any]]] = None,
-    dry_run: bool = False,
-) -> Tuple[np.ndarray, List[Tuple]]:
-    """
-    Pass 3 Step 3 — Insert missing *states* in small-to-medium gaps (≤ threshold).
-
-    Consumes pre-computed gap_windows from _pass3_find_gap_windows and filters for
-    windows whose gap_region_duration_sec is at or below pass3_gap_insert_max_sec.
-    Marks those regions STATE_UNKNOWN then rebuilds via _pass3_rebuild_unknown_runs.
-
-    When dry_run=True, only fills debug_windows_out; does not mutate state_labels or run rebuild.
-    """
-    if n_samples <= 0 or sample_rate <= 0:
-        logging.info(
-            "Pass 3 gap insert: skipped (n_samples=%s, sample_rate=%s).",
-            n_samples, sample_rate,
-        )
-        return state_labels, state_boundaries
-
-    t_r, bpm_r = bpm_prior_raster
-    t_r = np.asarray(t_r, dtype=np.float64)
-    bpm_r = np.asarray(bpm_r, dtype=np.float64)
-    if len(t_r) < 2 or len(t_r) != len(bpm_r):
-        logging.info(
-            "Pass 3 gap insert: skipped (invalid BPM prior raster: len(t)=%d, len(bpm)=%d).",
-            len(t_r), len(bpm_r),
-        )
-        return state_labels, state_boundaries
-
-    SR = float(sample_rate)
-    _gap_insert_max_sec = float(param(params, "pass3_gap_insert_max_sec"))
-    if not np.isfinite(_gap_insert_max_sec) or _gap_insert_max_sec <= 0:
-        _gap_insert_max_sec = 10.0
-
-    # Filter for windows at or below the threshold (insert path handles ≤ threshold).
-    insert_windows = [
-        gw for gw in gap_windows
-        if float(gw.get("gap_region_duration_sec", 0.0)) <= _gap_insert_max_sec
-    ]
-
-    logging.info(
-        "Pass 3 gap insert: %d candidate window(s) (≤ %.1fs) from %d total gap windows.",
-        len(insert_windows), _gap_insert_max_sec, len(gap_windows),
-    )
-
-    if debug_windows_out is not None:
-        for gw in insert_windows:
-            try:
-                debug_windows_out.append({
-                    "start_sample": int(gw["start_sample"]),
-                    "end_sample": int(gw["end_sample"]),
-                    "sensitive_peaks_count": int(gw.get("n_sensitive_peaks", 0)),
-                    "sensitive_first_peak_sample": int(gw.get("first_sensitive_peak_sample", -1)),
-                    "gap_region_candidate_state": str(gw.get("segment_name", "")),
-                    "trigger": "can_fit_extra_cycle",
-                    "bpm_at_mid": float(gw.get("bpm_at_mid", 0.0)),
-                    "cycle0_samples": int(gw.get("cyc0_samples", 0)),
-                    "segment_samples": int(
-                        int(gw.get("source_seg_end", 0)) - int(gw.get("source_seg_start", 0))
-                    ),
-                    "dry_run": bool(dry_run),
-                })
-            except Exception:
-                logging.debug("Pass 3 gap insert: failed to build window diagnostics", exc_info=True)
-
-    if not insert_windows:
-        logging.info("Pass 3 gap insert: no qualifying windows — nothing to insert.")
-        return state_labels, state_boundaries
-
-    if dry_run:
-        logging.info(
-            "Pass 3 gap insert: dry-run complete — %d gap window(s).",
-            len(insert_windows),
-        )
-        return state_labels, state_boundaries
-
-    # Mark each qualifying window as STATE_UNKNOWN and build prefix segments for quiet-trimmed starts.
-    max_cycles_by_gap: Dict[Tuple[int, int], int] = {}
-    prefix_segs: List[Tuple] = []
-
-    for gw in insert_windows:
-        lo = int(gw["start_sample"])
-        hi = int(gw["end_sample"])
-        if hi <= lo:
-            continue
-        state_labels[lo:hi] = STATE_UNKNOWN
-        max_cycles_by_gap[(lo, hi)] = int(max(0, int(gw.get("n_sensitive_peaks", 0))))
-
-        a0 = int(gw["source_seg_start"])
-        name = str(gw["segment_name"])
-        meta = dict(gw.get("meta", {}))
-        if lo > a0:
-            new_meta = dict(meta)
-            new_dur_ms = round((lo - a0) / SR * 1000)
-            if "reasoning" in new_meta and isinstance(new_meta["reasoning"], dict):
-                r = dict(new_meta["reasoning"])
-                r["measured_ms"] = new_dur_ms
-                new_meta["reasoning"] = r
-            if name == "diastole" and "s1_next" in new_meta:
-                new_meta["s1_next"] = lo
-            prefix_segs.append((a0, lo, name, new_meta))
-
-    # Drop any existing segments overlapping STATE_UNKNOWN regions, then add prefix remnants.
-    filtered: List[Tuple] = []
-    for seg in state_boundaries:
-        a0_, a1_ = int(max(0, min(int(seg[0]), n_samples))), int(max(0, min(int(seg[1]), n_samples)))
-        if a1_ <= a0_:
-            continue
-        if np.any(state_labels[a0_:a1_] == STATE_UNKNOWN):
-            continue
-        filtered.append(seg)
-    filtered.extend(prefix_segs)
-    filtered.sort(key=lambda t: int(t[0]))
-
-    state_labels, rebuilt = _pass3_rebuild_unknown_runs(
-        state_labels,
-        filtered,
-        n_samples,
-        lt_series=pd.Series(bpm_r, index=t_r, dtype=float),
-        fallback_bpm=fallback_bpm,
-        sample_rate=sample_rate,
-        params=params,
-        measured_systole_t=measured_systole_t,
-        measured_systole_dur=measured_systole_dur,
-        measured_diastole_t=measured_diastole_t,
-        measured_diastole_dur=measured_diastole_dur,
-        rebuild_source="gap_insert",
-        max_cycles_by_gap=max_cycles_by_gap,
-    )
-    _gap_ins = sum(
-        1 for s in rebuilt
-        if s[2] == "S1" and isinstance(s[3], dict) and s[3].get("rebuild_source") == "gap_insert"
-    )
-    logging.info(
-        "Pass 3 gap insert: rebuild done (%d window(s), %d rebuilt S1 from gap_insert).",
-        len(insert_windows),
-        _gap_ins,
-    )
-    return state_labels, rebuilt
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -2159,8 +1221,7 @@ def run_pass3_correction(
       pass3_spectral_context (None),
       pass3_noise_unreliable_windows_samples (when noise_event_segments exist).
       When pass3_enable_noise_repair: labels in HF windows may be cleared and rebuilt.
-      pass3_calculate_large_gaps: when True, scan for large-gap / quiet windows (and optional
-      recovered peaks) for HTML even if pass3_enable_gap_state_insert is False (dry-run; no insert/snap).
+      pass3_calculate_large_gaps: collect optional gap diagnostics for HTML.
       pass3_calculate_noisy_regions: HTML noise strip prefers pass3_noise_unreliable_windows_samples
       when set (see plotting).
     """
@@ -2230,11 +1291,10 @@ def run_pass3_correction(
         params=params,
     )
 
-    # Build BPM prior raster unconditionally here — needed by noise repair, gap labeling,
-    # and gap insert. All three paths consume (_bpm_prior_t, _bpm_prior) set below.
-    _lt_for_raster = lt_pass3
-    _bpm_prior_t, _bpm_prior = _dense_bpm_raster_from_series(
-        _lt_for_raster, n_samples, sample_rate, fallback_bpm, dt_sec=0.05,
+    _bpm_prior_t, _bpm_prior = dense_raster(
+        lt_pass3.index.values if lt_pass3 is not None else [],
+        lt_pass3.values if lt_pass3 is not None else [],
+        n_samples, sample_rate, fallback_bpm=fallback_bpm,
     )
     analysis_data["pass3_bpm_prior_times"] = _bpm_prior_t
     analysis_data["pass3_bpm_prior"] = _bpm_prior
@@ -2418,9 +1478,7 @@ def run_pass3_correction(
             )
 
     # ── Phase decision: decide S1/S2 once, here, on the stable Beats ──
-    # Runs early — before noise repair / gap fill / snap can move any geometry — so
-    # the decision observes fixed evidence, not its own pipeline's mutated output.
-    # Replaces the two former post-hoc swap stages.
+    # Only the heuristic fallback needs a phase decision before noise repair.
     if not learned_phase:
         try:
             state_labels, state_boundaries, _n_phase = _pass3_decide_phase(
@@ -2437,237 +1495,31 @@ def run_pass3_correction(
     # decision, which reads the sounds as painted and itself drops duplicates.
     state_boundaries = _pass3_make_sequential(state_boundaries)
 
-    def _compute_and_store_measured_phase_curves(
-        *,
-        key_prefix: str,
-        boundaries: List[Tuple],
-        noise_ivs: Optional[List[Tuple[int, int]]],
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """
-        Compute cleaned (MAD + light smoothing) measured systole/diastole series from boundaries,
-        exclude points inside noise windows, and store both sparse points and dense rasters.
+    curves = _phase_curves(state_boundaries, sample_rate, n_samples, noise_ivs_final, params)
+    for key, values in curves.items():
+        analysis_data[f"pass3_measured_phase_before_repair_{key}"] = values
 
-        key_prefix examples:
-          - "pass3_measured_phase_before_repair"
-          - "pass3_measured_phase_final"
-        """
-        _ms_t, _ms_d = _measured_phase_series(
-            "systole", boundaries, sample_rate, noise_ivs=noise_ivs, params=params,
-        )
-        _md_t, _md_d = _measured_phase_series(
-            "diastole", boundaries, sample_rate, noise_ivs=noise_ivs, params=params,
-        )
-        _ms_t_r, _ms_d_r = _dense_raster_from_points(
-            _ms_t, _ms_d, n_samples, sample_rate, dt_sec=0.05,
-        )
-        _md_t_r, _md_d_r = _dense_raster_from_points(
-            _md_t, _md_d, n_samples, sample_rate, dt_sec=0.05,
-        )
-
-        analysis_data[f"{key_prefix}_systole_t"] = _ms_t
-        analysis_data[f"{key_prefix}_systole_dur"] = _ms_d
-        analysis_data[f"{key_prefix}_diastole_t"] = _md_t
-        analysis_data[f"{key_prefix}_diastole_dur"] = _md_d
-        analysis_data[f"{key_prefix}_systole_times"] = _ms_t_r
-        analysis_data[f"{key_prefix}_systole"] = _ms_d_r
-        analysis_data[f"{key_prefix}_diastole_times"] = _md_t_r
-        analysis_data[f"{key_prefix}_diastole"] = _md_d_r
-        return _ms_t_r, _ms_d_r, _md_t_r, _md_d_r
-
-    # ── HF noise: clear then rebuild cardiac labels in unreliable audio ─────────
-    _noise_repair_on = bool(param(params, "pass3_enable_noise_repair"))
-    _gap_apply = bool(param(params, "pass3_enable_gap_state_insert"))
-    _gap_calc = bool(param(params, "pass3_calculate_large_gaps"))
-    _did_noise_repair = bool(_noise_repair_on and noise_ivs_final)
-    if _did_noise_repair and learned_phase and _frequent_s1_noise_overlap(
-        state_boundaries, noise_ivs_final, n_samples
-    ):
-        _did_noise_repair = False
+    repair = bool(noise_ivs_final and param(params, "pass3_enable_noise_repair"))
+    if repair and learned_phase and _frequent_s1_noise_overlap(state_boundaries, noise_ivs_final, n_samples):
+        repair = False
         analysis_data["pass3_noise_repair_skipped"] = "frequent S1 overlap"
 
-    # Always compute and store measured curves from the initially-painted boundaries.
-    # These are the canonical "before repair" curves (repairs may modify boundaries later).
-    _ms_t_r = np.asarray([], dtype=np.float64)
-    _ms_d_r = np.asarray([], dtype=np.float64)
-    _md_t_r = np.asarray([], dtype=np.float64)
-    _md_d_r = np.asarray([], dtype=np.float64)
-    try:
-        _ms_t_r, _ms_d_r, _md_t_r, _md_d_r = _compute_and_store_measured_phase_curves(
-            key_prefix="pass3_measured_phase_before_repair",
-            boundaries=state_boundaries,
-            noise_ivs=list(noise_ivs_final) if noise_ivs_final else [],
-        )
-    except Exception:
-        logging.debug("Pass 3: failed to compute before-repair phase curves", exc_info=True)
-
-    if not _noise_repair_on:
-        logging.info(
-            "Pass 3: noise repair disabled — skipping HF-noise clear/rebuild.",
-        )
-    elif not noise_ivs_final:
-        logging.info(
-            "Pass 3: no HF-noise sample intervals — skipping HF-noise clear/rebuild.",
-        )
-    if _did_noise_repair:
-        # BPM prior raster was already computed unconditionally above; reuse it here.
+    if repair:
         state_labels, state_boundaries = _pass3_clear_states_in_hf_noise(
             state_labels, state_boundaries, noise_ivs_final, n_samples,
-        )
-        logging.info(
-            "Pass 3 noise repair: S1 noise → full beat clear; diastole-only noise → post-S1 clear "
-            "for that beat; %d merged HF-noise window(s).",
-            len(_merge_sorted_intervals(list(noise_ivs_final))),
         )
         state_labels, state_boundaries = _pass3_rebuild_unknown_runs(
             state_labels, state_boundaries, n_samples,
             (_bpm_prior_t, _bpm_prior),
             fallback_bpm, sample_rate, params,
-            measured_systole_t=_ms_t_r,
-            measured_systole_dur=_ms_d_r,
-            measured_diastole_t=_md_t_r,
-            measured_diastole_dur=_md_d_r,
+            measured_systole_t=curves["systole_times"],
+            measured_systole_dur=curves["systole"],
+            measured_diastole_t=curves["diastole_times"],
+            measured_diastole_dur=curves["diastole"],
         )
-        _n_rebuilt = sum(
-            1 for seg in state_boundaries
-            if seg[2] == "S1" and isinstance(seg[3], dict) and seg[3].get("rebuild_source") == "noise_repair"
-        )
-        logging.info("Pass 3 rebuild: %d rebuilt beat(s) in noise gap(s).", _n_rebuilt)
+        curves = _phase_curves(state_boundaries, sample_rate, n_samples, noise_ivs_final, params)
 
-    # ── Gap logic: detect windows once, then insert states in gaps up to the threshold ──
-    # _pass3_find_gap_windows runs once on post-repair boundaries and is the canonical source
-    # for the insert and the display. BPM prior raster was already computed unconditionally above.
-    _gap_peak_apply = bool(param(params, "pass3_enable_gap_snap_to_peaks"))
-
-    if _gap_calc or _gap_apply:
-        # Refresh measured rasters from post-repair boundaries.
-        try:
-            _ms_t_r, _ms_d_r, _md_t_r, _md_d_r = _compute_and_store_measured_phase_curves(
-                key_prefix="pass3_measured_phase_for_gap_insert",
-                boundaries=state_boundaries,
-                noise_ivs=list(noise_ivs_final) if noise_ivs_final else [],
-            )
-        except Exception:
-            logging.debug("Pass 3: failed to compute for-gap-insert phase curves", exc_info=True)
-
-        # ── Single canonical gap detection ────────────────────────────────────
-        _gap_quiet_debug: List[Dict[str, Any]] = []
-        _gap_windows: List[Dict[str, Any]] = _pass3_find_gap_windows(
-            state_boundaries,
-            n_samples,
-            (_bpm_prior_t, _bpm_prior),
-            fallback_bpm,
-            sample_rate,
-            params,
-            audio_envelope,
-            measured_systole_t=_ms_t_r,
-            measured_systole_dur=_ms_d_r,
-            measured_diastole_t=_md_t_r,
-            measured_diastole_dur=_md_d_r,
-            dynamic_noise_floor_series=analysis_data.get("dynamic_noise_floor_series"),
-            quiet_windows_out=_gap_quiet_debug,
-        )
-
-        # Populate debug keys from canonical list (exclude the raw meta dict).
-        if _gap_windows:
-            analysis_data["pass3_large_gap_windows_samples"] = [
-                {k: v for k, v in gw.items() if k != "meta"}
-                for gw in _gap_windows
-            ]
-        else:
-            analysis_data.setdefault("pass3_large_gap_windows_samples", [])
-        if _gap_quiet_debug:
-            analysis_data["pass3_gap_quiet_windows_samples"] = list(_gap_quiet_debug)
-
-        # Decision-time sensitive peaks: the exact peaks find_gap_windows used to
-        # turn each segment into a gap. Distinct from the for-plot recovered peaks
-        # below (re-detected over the trimmed window, which can disagree). Plotted
-        # so the evidence that drove every insert is always visible.
-        analysis_data["pass3_gap_decision_peaks_sensitive"] = sorted(
-            {int(p) for gw in _gap_windows for p in (gw.get("sensitive_peaks_samples") or [])}
-        )
-
-        # ── Regular gap state insert (≤ threshold) ────────────────────────────
-        _gap_debug: List[Dict[str, Any]] = []
-        state_labels, state_boundaries = _pass3_insert_missing_states_in_large_gaps(
-            state_labels,
-            state_boundaries,
-            n_samples,
-            (_bpm_prior_t, _bpm_prior),
-            fallback_bpm,
-            sample_rate,
-            params,
-            _gap_windows,
-            measured_systole_t=_ms_t_r,
-            measured_systole_dur=_ms_d_r,
-            measured_diastole_t=_md_t_r,
-            measured_diastole_dur=_md_d_r,
-            debug_windows_out=_gap_debug,
-            dry_run=not _gap_apply,
-        )
-
-        # ── Recovered peaks for HTML strip (all gap windows) ──────────────────
-        gap_wins_for_peaks = analysis_data.get("pass3_large_gap_windows_samples") or []
-        want_peak_detect = len(gap_wins_for_peaks) > 0 and (
-            _gap_calc or (_gap_apply and _gap_peak_apply)
-        )
-        if not want_peak_detect:
-            analysis_data["pass3_large_gap_recovered_peaks_insensitive"] = []
-            analysis_data["pass3_large_gap_recovered_peaks_sensitive"] = []
-        if want_peak_detect:
-            q_ins = float(param(params, "pass3_gap_recovery_peak_prominence_quantile_insensitive"))
-            q_sens = float(param(params, "pass3_gap_recovery_peak_prominence_quantile_sensitive"))
-            recovered_ins = _detect_sensitive_peaks_in_large_gap_windows(
-                audio_envelope, sample_rate, gap_wins_for_peaks, params,
-                prominence_quantile=q_ins,
-                dynamic_noise_floor_series=analysis_data.get("dynamic_noise_floor_series"),
-            )
-            recovered_sens = _detect_sensitive_peaks_in_large_gap_windows(
-                audio_envelope, sample_rate, gap_wins_for_peaks, params,
-                prominence_quantile=q_sens,
-                dynamic_noise_floor_series=analysis_data.get("dynamic_noise_floor_series"),
-            )
-            analysis_data["pass3_large_gap_recovered_peaks_insensitive"] = sorted(
-                set(int(x) for x in recovered_ins.tolist())
-            )
-            analysis_data["pass3_large_gap_recovered_peaks_sensitive"] = sorted(
-                set(int(x) for x in recovered_sens.tolist())
-            )
-
-        # ── Snap rebuilt states to detected peaks ─────────────────────────────
-        if _gap_apply and _gap_peak_apply and len(gap_wins_for_peaks) > 0:
-            recovered_ins_snap = np.asarray(
-                analysis_data.get("pass3_large_gap_recovered_peaks_insensitive") or [],
-                dtype=np.int64,
-            )
-            recovered_sens_snap = np.asarray(
-                analysis_data.get("pass3_large_gap_recovered_peaks_sensitive") or [],
-                dtype=np.int64,
-            )
-            _snap_window = int(round(
-                float(param(params, "pass3_gap_snap_window_ms")) * sample_rate / 1000.0
-            ))
-            state_labels, state_boundaries = _pass3_snap_rebuilt_states_to_recovered_peaks(
-                state_labels,
-                state_boundaries,
-                recovered_ins_snap,
-                recovered_sens_snap,
-                audio_envelope,
-                sample_rate,
-                _snap_window,
-            )
-    else:
-        logging.info(
-            "Pass 3: large-gap scan and insert disabled "
-            "(pass3_calculate_large_gaps=False, pass3_enable_gap_state_insert=False).",
-        )
-
-    # ── Derive peaks_out from state sequence (canonical source of truth) ──────
-    # Intent: Pass 3 treats the *state sequence* (pass3_state_labels / pass3_state_boundaries)
-    # as the authoritative representation of cardiac timing. When HF-noise repair runs, it
-    # may *regenerate* (“synthetic”) states inside unreliable/low-confidence audio windows
-    # (see metadata: rebuild_source="noise_repair" or "gap_insert"). Those regenerated states are not just for display:
-    # they are promoted into the canonical sequence and therefore replace the corresponding
-    # noisy region for all downstream consumers (metrics, plots, Pass 4, etc.).
+    # The final timeline determines downstream S1 peaks, including any noise repairs.
     _s1_from_states = sorted({
         int(seg[3]["s1"])
         for seg in state_boundaries
@@ -2676,29 +1528,15 @@ def run_pass3_correction(
     if _s1_from_states:
         peaks_out = np.asarray(_s1_from_states, dtype=np.int64)
 
-    # ── Store results ─────────────────────────────────────────────────────────
-    # Final cleaned curves + dense rasters for plotting/debug and for any downstream consumers.
-    # Kept distinct from "before repair" so the dataflow is unambiguous.
-    try:
-        _ms_t_r_f, _ms_d_r_f, _md_t_r_f, _md_d_r_f = _compute_and_store_measured_phase_curves(
-            key_prefix="pass3_measured_phase_final",
-            boundaries=state_boundaries,
-            noise_ivs=list(noise_ivs_final) if noise_ivs_final else [],
-        )
-        analysis_data["pass3_measured_systole_times"] = _ms_t_r_f
-        analysis_data["pass3_measured_systole"] = _ms_d_r_f
-        analysis_data["pass3_measured_diastole_times"] = _md_t_r_f
-        analysis_data["pass3_measured_diastole"] = _md_d_r_f
-        analysis_data["pass3_measured_systole_t"] = analysis_data.get("pass3_measured_phase_final_systole_t")
-        analysis_data["pass3_measured_systole_dur"] = analysis_data.get("pass3_measured_phase_final_systole_dur")
-        analysis_data["pass3_measured_diastole_t"] = analysis_data.get("pass3_measured_phase_final_diastole_t")
-        analysis_data["pass3_measured_diastole_dur"] = analysis_data.get("pass3_measured_phase_final_diastole_dur")
-    except Exception:
-        logging.debug("Pass 3: failed to compute final phase curves", exc_info=True)
+    for key, values in curves.items():
+        analysis_data[f"pass3_measured_phase_final_{key}"] = values
+        analysis_data[f"pass3_measured_{key}"] = values
 
-    # Phase (S1/S2) was decided once, early, on the stable Beats (see
-    # _pass3_decide_phase above). The former post-hoc global swap + interval relabel
-    # stages are gone — nothing here re-judges phase from the mutated timeline.
+    if param(params, "pass3_calculate_large_gaps"):
+        analysis_data.update(gap_diagnostics(
+            state_boundaries, audio_envelope, sample_rate, (_bpm_prior_t, _bpm_prior),
+            fallback_bpm, params, curves, analysis_data.get("dynamic_noise_floor_series"),
+        ))
 
     analysis_data["pass3_state_labels"]          = state_labels
     analysis_data["pass3_state_labels_encoding"] = dict(STATE_LABELS_ENCODING)

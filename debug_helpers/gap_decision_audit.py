@@ -3,7 +3,7 @@ Explain *why* each wide diastole candidate became QUIET (no insert) vs a GAP
 (phantom-cycle insert) — by replaying the exact two-gate test the Pass-3 gap
 detector uses.
 
-Mechanism (see correction._detect_sensitive_peaks_in_large_gap_windows and
+Mechanism (see gap_diagnostics._detect_sensitive_peaks_in_large_gap_windows and
 _pass3_find_gap_windows):
 
   For a wide candidate segment the sensitive peak detector runs over the segment.
