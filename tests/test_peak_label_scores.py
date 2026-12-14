@@ -40,22 +40,3 @@ def test_structural_and_last_peak_constants_sum_to_one():
     for d in (pls.label_scores_noise_middle_structural(), pls.label_scores_lone_s1_last_peak()):
         total = d[pls.LABEL_SCORE_S1] + d[pls.LABEL_SCORE_S2] + d[pls.LABEL_SCORE_NOISE]
         assert abs(total - 1.0) < 1e-12
-
-
-def test_extract_pairing_final_confidence_prefers_final_step():
-    steps = [
-        {"step": "Base", "result": 0.4},
-        {"step": "Final", "result": 0.73},
-        {"step": "Extra", "result": 0.1},
-    ]
-    assert pls.extract_pairing_final_confidence_from_steps(steps) == 0.73
-
-
-def test_extract_pairing_final_confidence_falls_back_to_last():
-    steps = [{"step": "Base", "result": 0.4}, {"step": "Adjust", "result": 0.55}]
-    assert pls.extract_pairing_final_confidence_from_steps(steps) == 0.55
-
-
-def test_extract_pairing_final_confidence_handles_empty_and_bad():
-    assert pls.extract_pairing_final_confidence_from_steps([]) == 0.0
-    assert pls.extract_pairing_final_confidence_from_steps([{"step": "x", "result": None}]) == 0.0

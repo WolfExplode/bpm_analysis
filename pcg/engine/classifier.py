@@ -10,21 +10,17 @@ from .time_utils import dense_time_grid, rasterize_timeseries_linear, STANDARD_D
 from .confidence_engine import (
     AnalysisState,
     PairingEngine,
-    recent_s1_prominences,
+    PairResult,
     calculate_bpm_intervals,
     calculate_lone_s1_confidence,
     update_long_term_bpm,
-    _append_s1_s2_interval,
-    _append_s1_s2_contractility,
     record_s1_outcome,
 )
 from .peak_utils import (
     PeakType,
     build_peak_prominence_detail_cache,
-    calculate_peak_prominence,
 )
 from .peak_label_scores import (
-    extract_pairing_final_confidence_from_steps,
     label_scores_lone_s1_last_peak,
     label_scores_lone_s1_validated,
     label_scores_noise_middle_structural,
@@ -58,7 +54,7 @@ class PeakClassifier:
         self.sample_rate = sample_rate
         self.params = params
         self.pairing_engine = PairingEngine(
-            audio_envelope, sample_rate, params, peak_bpm_time_sec, recovery_end_time_sec,
+            sample_rate, params, peak_bpm_time_sec, recovery_end_time_sec,
         )
 
         if candidates is None:
@@ -78,7 +74,6 @@ class PeakClassifier:
         # Keep beat history, peak decisions and debug output private to this pass.
         self.state = AnalysisState(
             noise_floor_values=np.ascontiguousarray(precomputed_noise_floor.to_numpy(dtype=np.float64, copy=False)),
-            trough_indices=precomputed_troughs,
             all_peaks=candidates.indices,
             long_term_bpm=float(start_bpm_hint) if start_bpm_hint else 80.0,
             analysis_data={"dynamic_noise_floor_series": precomputed_noise_floor, "trough_indices": precomputed_troughs},
@@ -128,17 +123,18 @@ class PeakClassifier:
     def _process_peak_pair(self, s1: int) -> None:
         """Try each possible S2 once, preferring the nearer peak unless it looks weak."""
         state = self.state
+        intervals = calculate_bpm_intervals(state.long_term_bpm, self.params)
         following = state.all_peaks[state.loop_idx + 1:state.loop_idx + 3]
-        reason = self.pairing_engine.prefer_second_candidate(state) if len(following) == 2 else None
+        reason = self.pairing_engine.prefer_second_candidate(state, intervals) if len(following) == 2 else None
         order = (1, 0) if reason else range(len(following))
         ratio = self._calculate_pairing_ratio()
         for offset in order:
             s2 = following[offset]
-            accepted, steps, prominence = self.pairing_engine.attempt_pair(state, s1, s2, ratio)
+            result = self.pairing_engine.attempt_pair(state, s1, s2, ratio, intervals)
             if not offset:
                 # A lone S1's diagnostic always explains rejection of its immediate neighbor.
-                adjacent_steps = steps
-            if accepted:
+                adjacent = result
+            if result.accepted:
                 sections = []
                 if offset:
                     kind = "lookahead" if reason else "skip_one"
@@ -150,25 +146,20 @@ class PeakClassifier:
                         "label_scores": label_scores_noise_middle_structural(),
                     }
                 sections.extend([
-                    {"type": "confidence_trace", "steps": steps},
-                    {"type": "prominence", "details": prominence},
+                    {"type": "confidence_trace", "steps": result.steps},
+                    {"type": "prominence", "details": result.prominence},
                 ])
-                self._accept_pair(s1, s2, sections, extract_pairing_final_confidence_from_steps(steps))
+                self._accept_pair(s1, s2, sections, result.confidence)
                 state.loop_idx += 2 + offset
                 return
 
         record_s1_outcome(state, s1 / self.sample_rate, False, self.params)
-        self._classify_lone_peak(s1, adjacent_steps)
+        self._classify_lone_peak(s1, adjacent, intervals["rr_interval"])
         state.loop_idx += 1
 
     def _accept_pair(self, s1: int, s2: int, sections: List[Dict[str, Any]], confidence: float) -> None:
         state = self.state
-        state.candidate_beats.append(s1)
-        state.paired_s2[int(s1)] = int(s2)
-        _append_s1_s2_interval(state, (s2 - s1) / self.sample_rate, self.params)
-        _append_s1_s2_contractility(
-            state, s1, s2, self.audio_envelope, state.trough_indices, self.sample_rate, self.params
-        )
+        state.accept_pair(s1, s2, self.sample_rate, self.params)
         record_s1_outcome(state, s1 / self.sample_rate, True, self.params)
         state.peak_classifications[s1] = {
             "peak_type": PeakType.S1_PAIRED.value,
@@ -239,7 +230,7 @@ class PeakClassifier:
         sigma = max(1.0, window_samples / 4.0)
         min_dist_samples = max(1, int(0.05 * self.sample_rate))  # 50 ms
 
-        refined_with_mass: List[Tuple[int, float, int]] = []
+        refined_with_mass: List[Tuple[int, float]] = []
         for peak_idx in peaks:
             left = max(0, peak_idx - half)
             right = min(n_samples - 1, peak_idx + half)
@@ -259,38 +250,33 @@ class PeakClassifier:
                 )
                 refined_idx = int(round(com_clipped))
                 refined_idx = max(0, min(n_samples - 1, refined_idx))
-            refined_with_mass.append((refined_idx, mass, int(peak_idx)))
+            refined_with_mass.append((refined_idx, mass))
 
         refined_with_mass.sort(key=lambda x: x[0])
-        result: List[Tuple[int, float, int]] = []
-        for r, m, o in refined_with_mass:
-            if not result:
-                result.append((r, m, o))
-                continue
-            prev_r, prev_m, _ = result[-1]
-            if (r - prev_r) < min_dist_samples:
-                if m > prev_m:
-                    result[-1] = (r, m, o)
-            else:
-                result.append((r, m, o))
+        result: List[Tuple[int, float]] = []
+        for index, mass in refined_with_mass:
+            if not result or index - result[-1][0] >= min_dist_samples:
+                result.append((index, mass))
+            elif mass > result[-1][1]:
+                result[-1] = (index, mass)
 
-        out = np.array([r for r, _, _ in result], dtype=peaks.dtype)
+        out = np.array([index for index, _ in result], dtype=peaks.dtype)
         if len(out) < len(peaks):
             logging.info(
                 "Peak refinement: %d -> %d peaks after CoM shift and 50 ms merge.",
                 len(peaks),
                 len(out),
             )
-        return np.sort(out)
+        return out
 
-    def _classify_lone_peak(self, peak_idx: int, pairing_failure_steps: List[Dict[str, Any]]):
+    def _classify_lone_peak(self, peak_idx: int, failed_pair: PairResult, expected_rr: float):
         """Validates if an unpaired peak is a Lone S1 or Noise."""
-        is_valid, lone_s1_lines, lone_conf = self._validate_lone_s1(peak_idx)
-        pair_fail_conf = extract_pairing_final_confidence_from_steps(pairing_failure_steps)
+        is_valid, lone_s1_lines, lone_conf = self._validate_lone_s1(peak_idx, expected_rr)
         sections: List[Dict[str, Any]] = [
-            {"type": "confidence_trace", "steps": pairing_failure_steps},
+            {"type": "confidence_trace", "steps": failed_pair.steps},
             {"type": "lone_s1", "lines": lone_s1_lines, "validated": is_valid},
         ]
+        self.state.consecutive_noise = 0 if is_valid else self.state.consecutive_noise + 1
         if is_valid:
             self.state.candidate_beats.append(peak_idx)
             self.state.peak_classifications[peak_idx] = {
@@ -302,73 +288,44 @@ class PeakClassifier:
             self.state.peak_classifications[peak_idx] = {
                 "peak_type": PeakType.NOISE.value,
                 "sections": sections,
-                "label_scores": label_scores_noise_rejected_lone(lone_conf, pair_fail_conf),
+                "label_scores": label_scores_noise_rejected_lone(lone_conf, failed_pair.confidence),
             }
 
-    def _validate_lone_s1(self, current_peak_idx: int) -> Tuple[bool, List[str], float]:
+    def _validate_lone_s1(self, current_peak_idx: int, expected_rr: float) -> Tuple[bool, List[str], float]:
         """Performs checks to determine if a peak is a valid Lone S1. Returns (is_valid, detail_lines, final_score)."""
-        detail_lines = []
-
-        # --- 1. Basic rhythm & amplitude calculation ---
+        pos = self.state.loop_idx
+        peaks = self.state.all_peaks
         if not self.state.candidate_beats:
             return True, ["Outcome: First beat (no prior rhythm to compare) → Validated Lone S1 → --"], 1.0
 
         confidence, detail_lines = calculate_lone_s1_confidence(
             current_peak_idx,
             self.state.candidate_beats[-1],
-            self.state.long_term_bpm,
+            expected_rr,
             self.audio_envelope,
             self.state.noise_floor_values,
             self.sample_rate,
             self.params,
-            all_peaks=self.state.all_peaks,
-            peak_classifications=self.state.peak_classifications,
+            consecutive_noise=self.state.consecutive_noise,
+            next_next_peak_idx=int(peaks[pos + 2]) if pos + 2 < len(peaks) else None,
         )
 
-        # --- 2. Absolute prominence guardrail ---
-        recent_prominences = recent_s1_prominences(self.state, self.audio_envelope, 20)
-        if len(recent_prominences) >= 5:  # Need minimum history
-            # Top 20% quartile as reference (robust to outliers)
-            reference_prominence = np.percentile(recent_prominences, 80)
-            current_prominence = calculate_peak_prominence(
-                current_peak_idx,
-                self.audio_envelope,
-                self.state.trough_indices,
-                detail_cache=self.state.peak_prominence_detail_cache,
-            )
+        penalty = self.state.prominence_penalty(current_peak_idx, self.params, paired=False)
+        if penalty is not None:
+            factor, detail = penalty
+            confidence *= factor
+            detail_lines.append(f"Absolute Prominence: {detail} → {confidence:.2f}")
 
-            # Penalty if <40% of reference S1 prominence (adaptive threshold)
-            min_ratio = param(self.params, "lone_s1_min_prominence_ratio")
-            prominence_ratio = current_prominence / (reference_prominence + 1e-9)
-
-            if prominence_ratio < min_ratio:
-                # Linear penalty: 0.5x → 0.5 penalty, 0.2x → 0.2 penalty, etc.
-                penalty_factor = np.clip(prominence_ratio / min_ratio, 0.0, 1.0)
-                confidence *= penalty_factor
+        # The last peak is handled separately, so a neighbor always exists here.
+        neighbor = peaks[pos + 1]
+        forward = (neighbor - current_peak_idx) / self.sample_rate
+        if forward < expected_rr * 0.45:
+            minimum = float(param(self.params, "lone_s1_forward_s1_vs_s2_min_ratio"))
+            if self.audio_envelope[current_peak_idx] < self.audio_envelope[neighbor] * minimum:
                 detail_lines.append(
-                    f"Absolute Prominence: {current_prominence:.3f} < {min_ratio:.1f}× reference "
-                    f"({reference_prominence:.3f}) → ×{penalty_factor:.2f} → {confidence:.2f}"
+                    f"Forward check: next peak too close ({forward:.3f}s) and not strong enough → veto → 0.00"
                 )
-
-        # --- 3. Forward check ---
-        current_peak_all_peaks_idx = self.state.loop_idx
-        if current_peak_all_peaks_idx < len(self.state.all_peaks) - 1:
-            next_raw_peak_idx = self.state.all_peaks[current_peak_all_peaks_idx + 1]
-            forward_interval_sec = (next_raw_peak_idx - current_peak_idx) / self.sample_rate
-            expected_rr_sec = calculate_bpm_intervals(self.state.long_term_bpm, self.params)["rr_interval"]
-
-            if forward_interval_sec < expected_rr_sec * 0.45:  # Too close
-                current_amp = self.audio_envelope[current_peak_idx]
-                next_amp = self.audio_envelope[next_raw_peak_idx]
-
-                # If not MUCH stronger, it's likely S2, not S1
-                s1_vs_s2_ratio = float(param(self.params, "lone_s1_forward_s1_vs_s2_min_ratio"))
-                if current_amp < next_amp * s1_vs_s2_ratio:
-                    detail_lines.append(
-                        f"Forward check: next peak too close ({forward_interval_sec:.3f}s) and not strong enough "
-                        f"→ veto → 0.00"
-                    )
-                    confidence = 0.0  # Hard veto
+                confidence = 0.0
 
         # --- 4. Final threshold check ---
         threshold = param(self.params, "lone_s1_confidence_threshold")

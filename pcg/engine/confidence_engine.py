@@ -2,12 +2,9 @@
 
 import numpy as np
 from dataclasses import dataclass, field
-from typing import List, Dict, Tuple, Optional, Any
+from typing import List, Dict, Tuple, Optional, Any, NamedTuple
 from .config import param
 from .peak_utils import (
-    PeakType,
-    get_peak_prominence_details,
-    calculate_peak_prominence,
     _RHYTHM_DEVIATION_XPOINTS,
     _RHYTHM_SCORE_YPOINTS,
     _AMPLITUDE_RATIO_XPOINTS,
@@ -19,46 +16,19 @@ from .peak_utils import (
 # AnalysisState — mutable state carried through the classification loop
 # ─────────────────────────────────────────────────────────────────────────────
 
+class PairResult(NamedTuple):
+    """The decision and score are independent of the optional diagnostic text."""
+    accepted: bool
+    confidence: float
+    steps: List[Dict[str, Any]]
+    prominence: Dict[str, Any]
+
+
 @dataclass
 class AnalysisState:
-    """
-    Holds all mutable state used by the peak classification loop.
-
-    Attributes:
-        trough_indices: Indices of sanitized troughs in the audio envelope. These anchor
-            prominence calculations by defining the key cols around each peak.
-        all_peaks: Indices of all raw peaks above the dynamic height threshold before
-            any S1/S2/Noise classification or correction passes.
-        long_term_bpm: BPM value used when computing expected systole (S1→S2) and R-R intervals.
-            Set each iteration from the pass 1 BPM prior (time-varying) when available;
-            otherwise updated from accepted beat intervals.
-        analysis_data: Bag of analysis artifacts that downstream plotting/reporting
-            relies on (e.g., `dynamic_noise_floor_series`, `trough_indices`,
-            `peak_classifications`, `pass2_lt_bpm_times`, `pass2_lt_bpm`).
-        candidate_beats: Sample indices of peaks that have been accepted as S1 heartbeats
-            (either paired S1 or validated Lone S1) during the main loop.
-        peak_classifications: Mapping from raw peak index to a structured record
-            (peak_type, sections, label_scores) for how that peak was classified (S1/S2/Lone S1/Noise).
-            label_scores: heuristic dict mapping 'S1', 'S2', 'noise' to floats in [0,1] from the greedy pass;
-            not calibrated probabilities. Used by pass 3+, FFT ranking, debug, and plot tooltips.
-        long_term_bpm_history: Sequence of `(time_sec, bpm)` tuples for plotting (BPM trend).
-        loop_idx: Current index into `all_peaks` for the main classification loop. This
-            is the loop counter that drives progression through raw peaks.
-        s1_s2_interval_history: Rolling window of the last N accepted systole (S1→S2) intervals
-            (in seconds). Used by `PairingEngine` to build an empirical expected
-            systole (S1→S2) interval once enough paired beats have been observed.
-        s1_s2_contractility_history: Rolling window of the last N accepted S1/S2
-            prominence ratios. Used by `PairingEngine` to build an empirical
-            contractility expectation once enough paired beats have been observed.
-        recent_s1_outcomes: (time_sec, was_paired) for each S1 we decided on; used to
-            compute pair rate in the last N seconds for blending history vs BPM expected.
-        noise_floor_values: Rolling noise floor as a contiguous float64
-            array indexed by sample (avoids pandas iloc in hot loops).
-        peak_prominence_detail_cache: Optional precomputed prominence details for raw peak indices.
-    """
-
+    """Per-pass decisions and rhythm history. Peak measurements are shared across passes."""
     noise_floor_values: np.ndarray
-    trough_indices: np.ndarray
+    peak_prominence_detail_cache: Dict[int, Dict[str, Any]]
     all_peaks: np.ndarray
     long_term_bpm: float
     analysis_data: Dict[str, Any] = field(default_factory=dict)
@@ -67,10 +37,50 @@ class AnalysisState:
     peak_classifications: Dict[int, Dict[str, Any]] = field(default_factory=dict)
     long_term_bpm_history: List[Tuple[float, float]] = field(default_factory=list)
     loop_idx: int = 0
-    s1_s2_interval_history: List[float] = field(default_factory=list)  # Last N accepted systole (S1→S2) intervals (sec)
-    s1_s2_contractility_history: List[float] = field(default_factory=list)  # Last N accepted S1/S2 prominence ratios for expected contractility
-    recent_s1_outcomes: List[Tuple[float, bool]] = field(default_factory=list)  # (time_sec, was_paired) for pair-rate window
-    peak_prominence_detail_cache: Optional[Dict[int, Dict[str, Any]]] = None
+    consecutive_noise: int = 0
+    pair_history: List[Tuple[float, float]] = field(default_factory=list)  # (systole seconds, S1/S2 prominence)
+    recent_s1_outcomes: List[Tuple[float, bool]] = field(default_factory=list)  # (seconds, paired)
+
+    def prominence(self, index: int) -> float:
+        return float(self.peak_prominence_detail_cache[index]["prominence"])
+
+    def accept_pair(self, s1, s2, sample_rate, params):
+        self.candidate_beats.append(s1)
+        self.paired_s2[int(s1)] = int(s2)
+        ratio = self.prominence(s1) / (self.prominence(s2) + 1e-9)
+        self.pair_history.append(((s2 - s1) / sample_rate, ratio))
+        count = max(param(params, "contractility_expected_history_count"), param(params, "s1_s2_expected_history_count"))
+        del self.pair_history[:-count]
+        self.consecutive_noise = 0
+
+    def expected_from_pairs(self, params, *, contractility=False):
+        """Use the recent trimmed mean once at least half the requested window is available."""
+        prefix = "contractility" if contractility else "s1_s2"
+        count = param(params, prefix + "_expected_history_count")
+        if not param(params, prefix + "_expected_use_history") or len(self.pair_history) < max(1, count // 2):
+            return None
+        recent = self.pair_history[-count:]
+        values = np.array([ratio if contractility else interval for interval, ratio in recent])
+        if len(values) > 2:
+            values = np.sort(values)[1:-1]
+        return float(np.mean(values))
+
+    def prominence_penalty(self, index, params, *, paired):
+        """Both scoring paths compare S1 against the recent 80th percentile."""
+        if len(self.candidate_beats) < 5:
+            return None
+        window = 50 if paired else 20
+        reference = np.percentile([self.prominence(i) for i in self.candidate_beats[-window:]], 80)
+        if paired and reference <= 0:
+            return None
+        minimum = param(params, "paired_s1_min_prominence_ratio" if paired else "lone_s1_min_prominence_ratio")
+        current = self.prominence(index)
+        ratio = current / (reference + 1e-9)
+        if not ratio < minimum:
+            return None
+        # Preserve the original paired score at the threshold.
+        factor = float(np.clip(ratio / (minimum + 1e-9 if paired else minimum), 0.0, 1.0))
+        return factor, f"{current:.3f} < {minimum:.1f}× reference ({reference:.3f}) → ×{factor:.2f}"
 
 
 # ---------------------------------------------------------------------------
@@ -227,34 +237,18 @@ def adjust_confidence_with_contractility(
     Returns (updated_confidence, step_dict) where step_dict is a confidence_trace step.
     """
     # --- 1. Expected S1/S2: history vs BPM, blended by pair rate in last N seconds ---
-    history = getattr(state, "s1_s2_contractility_history", []) if state else []
-    n_use = param(params, "contractility_expected_history_count")
-    min_for_history = max(1, n_use // 2)
-    use_history_flag = param(params, "contractility_expected_use_history") and len(history) >= min_for_history
-
     expected_ratio_bpm = _contractility_expected_ratio_bpm(bpm, params)
-    if use_history_flag:
-        arr = np.array(history[-n_use:])
-        if len(arr) > 2:
-            arr = np.sort(arr)[1:-1]  # drop highest and lowest to reduce outlier impact
-        expected_ratio_history = float(np.mean(arr))
-    else:
-        expected_ratio_history = expected_ratio_bpm  # not used when not use_history_flag
-
-    # Pair rate in last N sec: 100% pairs → trust history; many Lone S1s → blend toward BPM
-    pair_rate = 1.0
-    if state is not None and current_time_sec is not None:
-        outcomes = getattr(state, "recent_s1_outcomes", [])
+    expected_ratio_history = state.expected_from_pairs(params, contractility=True) if state else None
+    if expected_ratio_history is not None:
         window_sec = param(params, "contractility_pair_rate_window_sec")
-        cutoff = current_time_sec - window_sec
-        in_window = [(t, p) for t, p in outcomes if t >= cutoff]
-        if in_window:
-            n_paired = sum(1 for _, p in in_window if p)
-            pair_rate = n_paired / len(in_window)
-
-    if use_history_flag:
+        pair_rate = 1.0
+        if current_time_sec is not None:
+            cutoff = current_time_sec - window_sec
+            recent = [paired for t, paired in state.recent_s1_outcomes if t >= cutoff]
+            if recent:
+                pair_rate = sum(recent) / len(recent)
         expected_ratio = pair_rate * expected_ratio_history + (1.0 - pair_rate) * expected_ratio_bpm
-        expected_source = f"blend: {pair_rate:.0%} history + {1 - pair_rate:.0%} BPM (pair rate in last {param(params, 'contractility_pair_rate_window_sec'):.0f}s)"
+        expected_source = f"blend: {pair_rate:.0%} history + {1 - pair_rate:.0%} BPM (pair rate in last {window_sec:.0f}s)"
     else:
         expected_ratio = expected_ratio_bpm
         expected_source = "BPM power curve"
@@ -301,30 +295,10 @@ def adjust_confidence_with_contractility(
 # Lone S1 gradient confidence — confidence score for isolated beats
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _count_consecutive_noise_raw_peaks_before(
-    all_peaks: np.ndarray,
-    current_pos: int,
-    peak_classifications: Dict[int, Any],
-) -> int:
-    """How many consecutive raw peaks immediately before all_peaks[current_pos] are NOISE."""
-    n = 0
-    j = current_pos - 1
-    while j >= 0:
-        idx = int(all_peaks[j])
-        pc = peak_classifications.get(idx) or {}
-        if pc.get("peak_type") != PeakType.NOISE.value:
-            break
-        n += 1
-        j -= 1
-    return n
-
-
 def _try_lone_s1_missed_beat_rhythm(
     actual_rr_backward_sec: float,
     expected_rr_sec: float,
-    current_peak_idx: int,
-    all_peaks: np.ndarray,
-    peak_classifications: Dict[int, Any],
+    n_noise: int,
     params: Dict,
 ) -> Optional[Tuple[float, str]]:
     """
@@ -335,11 +309,6 @@ def _try_lone_s1_missed_beat_rhythm(
     if expected_rr_sec <= 1e-12:
         return None
 
-    pos = int(np.searchsorted(all_peaks, current_peak_idx))
-    if pos <= 0 or pos >= len(all_peaks) or int(all_peaks[pos]) != int(current_peak_idx):
-        return None
-
-    n_noise = _count_consecutive_noise_raw_peaks_before(all_peaks, pos, peak_classifications)
     if n_noise < 1:
         return None
 
@@ -364,13 +333,13 @@ def _try_lone_s1_missed_beat_rhythm(
 def calculate_lone_s1_confidence(
     current_peak_idx: int,
     last_s1_idx: int,
-    long_term_bpm: float,
+    expected_rr_sec: float,
     audio_envelope: np.ndarray,
     noise_floor_values: np.ndarray,
     sample_rate: int,
     params: Dict,
-    all_peaks: Optional[np.ndarray] = None,
-    peak_classifications: Optional[Dict[int, Any]] = None,
+    consecutive_noise: int,
+    next_next_peak_idx: Optional[int],
 ) -> Tuple[float, List[str]]:
     """
     Calculates a confidence score for a Lone S1 candidate based on a weighted average of
@@ -382,7 +351,6 @@ def calculate_lone_s1_confidence(
     (2) forward interval (current → next-next peak) if the score is still zero.
     """
     # --- 1. Calculate Rhythmic Fit Score (backward: last S1 → current) ---
-    expected_rr_sec = calculate_bpm_intervals(long_term_bpm, params)["rr_interval"]
     actual_rr_backward_sec = (current_peak_idx - last_s1_idx) / sample_rate
     rhythm_deviation_pct = abs(actual_rr_backward_sec - expected_rr_sec) / expected_rr_sec
 
@@ -396,56 +364,25 @@ def calculate_lone_s1_confidence(
         f"→ score {rhythm_score_bw:.2f} → {rhythm_score_bw:.2f}"
     )
 
-    if (
-        peak_classifications is not None
-        and all_peaks is not None
-        and len(all_peaks) >= 2
-    ):
+    if consecutive_noise:
         missed = _try_lone_s1_missed_beat_rhythm(
-            actual_rr_backward_sec,
-            expected_rr_sec,
-            current_peak_idx,
-            np.asarray(all_peaks, dtype=np.int64),
-            peak_classifications,
-            params,
+            actual_rr_backward_sec, expected_rr_sec, consecutive_noise, params,
         )
-        if missed is not None:
-            score_mb, reason_mb = missed
-            if score_mb > rhythm_score:
-                rhythm_score = score_mb
-                rhythm_reason = reason_mb
+        if missed is not None and missed[0] > rhythm_score:
+            rhythm_score, rhythm_reason = missed
 
-    # If backward/missed-beat still gives zero, try forward interval (current → next-next peak) as fallback
-    if rhythm_score <= 0.0 and all_peaks is not None and len(all_peaks) >= 3:
-        pos = np.searchsorted(all_peaks, current_peak_idx)
-        if pos < len(all_peaks) and all_peaks[pos] == current_peak_idx and pos + 2 < len(all_peaks):
-            next_next_peak_idx = int(all_peaks[pos + 2])
-            actual_rr_forward_sec = (next_next_peak_idx - current_peak_idx) / sample_rate
-            rhythm_deviation_forward_pct = abs(actual_rr_forward_sec - expected_rr_sec) / expected_rr_sec
-            rhythm_score_forward = np.interp(
-                rhythm_deviation_forward_pct,
-                _RHYTHM_DEVIATION_XPOINTS,
-                _RHYTHM_SCORE_YPOINTS,
-            )
-            if rhythm_score_forward > 0.0:
-                rhythm_score = rhythm_score_forward
-                rhythm_reason = (
-                    f"Rhythm Fit (forward fallback): backward interval {actual_rr_backward_sec:.3f}s too far from expected "
-                    f"{expected_rr_sec:.3f}s → used forward interval {actual_rr_forward_sec:.3f}s (current→next-next) "
-                    f"(deviation {rhythm_deviation_forward_pct:.0%}) → score {rhythm_score:.2f}"
-                )
-            else:
-                rhythm_reason = (
-                    f"Rhythm Fit: interval {actual_rr_backward_sec:.3f}s vs expected {expected_rr_sec:.3f}s "
-                    f"(deviation {rhythm_deviation_pct:.0%}; map 0/15/40/60% → 1.00/0.80/0.40/0.00) "
-                    f"→ score {rhythm_score:.2f}; forward fallback interval {actual_rr_forward_sec:.3f}s also poor → {rhythm_score:.2f}"
-                )
-        else:
+    if rhythm_score <= 0.0 and next_next_peak_idx is not None:
+        forward = (next_next_peak_idx - current_peak_idx) / sample_rate
+        deviation = abs(forward - expected_rr_sec) / expected_rr_sec
+        rhythm_score = np.interp(deviation, _RHYTHM_DEVIATION_XPOINTS, _RHYTHM_SCORE_YPOINTS)
+        if rhythm_score > 0:
             rhythm_reason = (
-                f"Rhythm Fit: interval {actual_rr_backward_sec:.3f}s vs expected {expected_rr_sec:.3f}s "
-                f"(deviation {rhythm_deviation_pct:.0%}; map 0/15/40/60% → 1.00/0.80/0.40/0.00) "
-                f"→ score {rhythm_score:.2f} → {rhythm_score:.2f}"
+                f"Rhythm Fit (forward fallback): backward interval {actual_rr_backward_sec:.3f}s too far from expected "
+                f"{expected_rr_sec:.3f}s → used forward interval {forward:.3f}s (current→next-next) "
+                f"(deviation {deviation:.0%}) → score {rhythm_score:.2f}"
             )
+        else:
+            rhythm_reason += f"; forward fallback interval {forward:.3f}s also poor"
 
     # --- 2. Calculate Amplitude Fit Score ---
     last_s1_strength = max(0, audio_envelope[last_s1_idx] - noise_floor_values[last_s1_idx])
@@ -481,41 +418,6 @@ def calculate_lone_s1_confidence(
 # State history helpers — per-beat outcome recording and history management
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _append_s1_s2_interval(state: AnalysisState, interval_sec: float, params: Dict) -> None:
-    """Append an accepted systole (S1→S2) interval to history and cap to last N for history-based expected systole."""
-    state.s1_s2_interval_history.append(interval_sec)
-    n_keep = param(params, "s1_s2_expected_history_count")
-    if len(state.s1_s2_interval_history) > n_keep:
-        state.s1_s2_interval_history = state.s1_s2_interval_history[-n_keep:]
-
-
-def _append_s1_s2_contractility(
-    state: AnalysisState,
-    s1_idx: int,
-    s2_idx: int,
-    audio_envelope: np.ndarray,
-    trough_indices: np.ndarray,
-    sample_rate: int,
-    params: Dict,
-) -> None:
-    """Append an accepted pair's S1/S2 prominence ratio to history for expected contractility."""
-    s1_details = get_peak_prominence_details(
-        s1_idx, audio_envelope, trough_indices, sample_rate,
-        detail_cache=state.peak_prominence_detail_cache,
-    )
-    s2_details = get_peak_prominence_details(
-        s2_idx, audio_envelope, trough_indices, sample_rate,
-        detail_cache=state.peak_prominence_detail_cache,
-    )
-    s1_prom = s1_details["prominence"]
-    s2_prom = s2_details["prominence"]
-    ratio = s1_prom / (s2_prom + 1e-9)
-    state.s1_s2_contractility_history.append(ratio)
-    n_keep = param(params, "contractility_expected_history_count")
-    if len(state.s1_s2_contractility_history) > n_keep:
-        state.s1_s2_contractility_history = state.s1_s2_contractility_history[-n_keep:]
-
-
 def record_s1_outcome(state: AnalysisState, time_sec: float, was_paired: bool, params: Dict) -> None:
     """Record an S1 decision (paired or lone) and trim recent_s1_outcomes to the pair-rate window."""
     state.recent_s1_outcomes.append((time_sec, was_paired))
@@ -523,20 +425,6 @@ def record_s1_outcome(state: AnalysisState, time_sec: float, was_paired: bool, p
     cutoff = time_sec - window_sec
     state.recent_s1_outcomes = [(t, p) for t, p in state.recent_s1_outcomes if t >= cutoff]
 
-
-def recent_s1_prominences(state: AnalysisState, envelope: np.ndarray, count: int) -> List[float]:
-    """Only accepted S1s enter candidate_beats during pairing."""
-    return [
-        calculate_peak_prominence(idx, envelope, state.trough_indices,
-                                  detail_cache=state.peak_prominence_detail_cache)
-        for idx in state.candidate_beats[-count:]
-    ]
-
-
-# ---------------------------------------------------------------------------
-# ─────────────────────────────────────────────────────────────────────────────
-# Pairing engine — evaluates and scores S1→S2 (systole) pair candidates
-# ─────────────────────────────────────────────────────────────────────────────
 
 class PairingEngine:
     """
@@ -550,13 +438,11 @@ class PairingEngine:
 
     def __init__(
         self,
-        audio_envelope: np.ndarray,
         sample_rate: int,
         params: Dict,
         peak_bpm_time_sec: Optional[float],
         recovery_end_time_sec: Optional[float],
     ) -> None:
-        self.audio_envelope = audio_envelope
         self.sample_rate = sample_rate
         self.params = params
         self.peak_bpm_time_sec = peak_bpm_time_sec
@@ -568,35 +454,19 @@ class PairingEngine:
         s1_candidate_idx: int,
         s2_candidate_idx: int,
         pairing_ratio: float,
-    ) -> Tuple[bool, List[Dict[str, Any]], Dict[str, Any]]:
-        """
-        Calculates the confidence score for pairing two candidate peaks.
-
-        Returns:
-            (is_paired, steps, prominence_context)
-        where:
-            - is_paired: True if the final confidence exceeds the configured threshold
-            - steps: list of confidence_trace step dicts explaining each scoring decision
-            - prominence_context: raw prominence details for S1/S2 used by debug tools
-        """
+        intervals: Dict[str, float],
+    ) -> PairResult:
+        """Score a proposed pair without updating the accepted beat history."""
         interval_sec = (s2_candidate_idx - s1_candidate_idx) / self.sample_rate
         bpm = state.long_term_bpm
 
-        intervals = calculate_bpm_intervals(bpm, self.params)
-        history = getattr(state, "s1_s2_interval_history", []) or []
-        n_use = param(self.params, "s1_s2_expected_history_count")
-        # Use BPM-based expected until queue is at least half the window (e.g. first 5 of 10); then use history.
-        min_for_history = max(1, n_use // 2)
-        use_history = param(self.params, "s1_s2_expected_use_history") and len(history) >= min_for_history
-        if use_history:
-            arr = np.array(history[-n_use:])
-            if len(arr) > 2:
-                arr = np.sort(arr)[1:-1]  # drop highest and lowest to reduce outlier impact
-            expected_s1_s2 = float(np.mean(arr))
-            expected_s1_s2_source = f"past {len(history[-n_use:])} pairs"
-        else:
+        expected_s1_s2 = state.expected_from_pairs(self.params)
+        if expected_s1_s2 is None:
             expected_s1_s2 = intervals["s1_s2_nominal"]
             expected_s1_s2_source = "BPM"
+        else:
+            count = param(self.params, "s1_s2_expected_history_count")
+            expected_s1_s2_source = f"past {len(state.pair_history[-count:])} pairs"
         short_cutoff = expected_s1_s2 * param(self.params, "interval_v_short_ramp_end_fraction")
         long_reject = expected_s1_s2 * param(self.params, "interval_v_long_reject_fraction")
 
@@ -607,14 +477,14 @@ class PairingEngine:
                 f"Systole (S1→S2) interval {interval_sec:.3f}s < short cutoff {short_cutoff:.3f}s "
                 f"(expected {expected_s1_s2:.3f}s @ {bpm:.0f} BPM; implies {implied_bpm:.0f} BPM)"
             )
-            return False, [{"step": "Interval Reject", "detail": detail, "result": 0.0}], {}
+            return PairResult(False, 0.0, [{"step": "Interval Reject", "detail": detail, "result": 0.0}], {})
 
         if interval_sec >= long_reject:
             detail = (
                 f"Systole (S1→S2) interval {interval_sec:.3f}s >= long reject {long_reject:.3f}s "
                 f"(expected {expected_s1_s2:.3f}s @ {bpm:.0f} BPM)"
             )
-            return False, [{"step": "Interval Reject", "detail": detail, "result": 0.0}], {}
+            return PairResult(False, 0.0, [{"step": "Interval Reject", "detail": detail, "result": 0.0}], {})
 
         steps: List[Dict[str, Any]] = []
 
@@ -649,20 +519,8 @@ class PairingEngine:
                     })
 
         # --- Contractility / prominence-based adjustment (S1 vs S2) ---
-        s1_details = get_peak_prominence_details(
-            s1_candidate_idx,
-            self.audio_envelope,
-            state.trough_indices,
-            sample_rate=self.sample_rate,
-            detail_cache=state.peak_prominence_detail_cache,
-        )
-        s2_details = get_peak_prominence_details(
-            s2_candidate_idx,
-            self.audio_envelope,
-            state.trough_indices,
-            sample_rate=self.sample_rate,
-            detail_cache=state.peak_prominence_detail_cache,
-        )
+        s1_details = state.peak_prominence_detail_cache[s1_candidate_idx]
+        s2_details = state.peak_prominence_detail_cache[s2_candidate_idx]
         s1_prominence = s1_details["prominence"]
         s2_prominence = s2_details["prominence"]
 
@@ -672,8 +530,8 @@ class PairingEngine:
             and s1_details["right_trough_idx"] == s2_details["left_trough_idx"]
         )
         prominence_context = {
-            "s1": s1_details,
-            "s2": s2_details,
+            "s1": dict(s1_details),
+            "s2": dict(s2_details),
             "shared_s1_right_s2_left": shared_s1_right_s2_left,
         }
 
@@ -690,31 +548,11 @@ class PairingEngine:
         )
         steps.append(contractility_step)
 
-        # --- Absolute S1 prominence guardrail (shared with Lone S1 logic) ---
-        # Protect against tiny noise bumps being interpreted as heartbeats in a "high contractility" S1/S2 pair.
-        # We compare the current S1 prominence against a recent high-quality S1 baseline.
-        recent_prominences = recent_s1_prominences(state, self.audio_envelope, 50)
-        if len(recent_prominences) >= 5:
-            reference_prominence = np.percentile(recent_prominences, 80)  # Top 20% as adaptive reference
-            if reference_prominence > 0:
-                # Mirrors the Lone S1 guardrail; defaults equal but is a separate key so the two can diverge.
-                min_ratio = param(self.params, "paired_s1_min_prominence_ratio")
-                prominence_ratio = s1_prominence / (reference_prominence + 1e-9)
-
-                if prominence_ratio < min_ratio:
-                    # Linear penalty, mirroring Lone S1 behavior:
-                    #   at ratio == min_ratio -> no penalty
-                    #   at ratio  == 0       -> full veto
-                    penalty_factor = float(np.clip(prominence_ratio / (min_ratio + 1e-9), 0.0, 1.0))
-                    confidence *= penalty_factor
-                    steps.append({
-                        "step": "Abs. S1 Prominence",
-                        "detail": (
-                            f"{s1_prominence:.3f} < {min_ratio:.1f}× reference "
-                            f"({reference_prominence:.3f}) → ×{penalty_factor:.2f}"
-                        ),
-                        "result": confidence,
-                    })
+        penalty = state.prominence_penalty(s1_candidate_idx, self.params, paired=True)
+        if penalty is not None:
+            factor, detail = penalty
+            confidence *= factor
+            steps.append({"step": "Abs. S1 Prominence", "detail": detail, "result": confidence})
 
         # --- V-shaped interval: linear boost when close to expected, linear penalty outside the boost zone ---
         # Hard cutoffs already applied above.
@@ -755,14 +593,7 @@ class PairingEngine:
         # a plausible beat; otherwise it may just be noise and should not veto the pair.
         if state.loop_idx + 2 < len(state.all_peaks):
             next_next_peak_idx = state.all_peaks[state.loop_idx + 2]
-            next_s1_details = get_peak_prominence_details(
-                next_next_peak_idx,
-                self.audio_envelope,
-                state.trough_indices,
-                sample_rate=self.sample_rate,
-                detail_cache=state.peak_prominence_detail_cache,
-            )
-            next_s1_prominence = next_s1_details["prominence"]
+            next_s1_prominence = state.prominence(next_next_peak_idx)
 
             if s2_prominence > 1e-9 and next_s1_prominence > 1e-9:
                 noise_thresh = param(self.params, "noise_prominence_threshold")
@@ -811,22 +642,17 @@ class PairingEngine:
             ),
             "result": confidence,
         })
-        return is_paired, steps, prominence_context
+        return PairResult(bool(is_paired), float(confidence), steps, prominence_context)
 
-    def prefer_second_candidate(self, state: AnalysisState) -> Optional[str]:
+    def prefer_second_candidate(self, state: AnalysisState, limits: Dict[str, float]) -> Optional[str]:
         """Prioritize skipping a weak peak. Both candidates still need the same pair test."""
         if not param(self.params, "enable_lookahead_skipping"):
             return None
         first, middle, second = state.all_peaks[state.loop_idx:state.loop_idx + 3]
         delay = (second - first) / self.sample_rate
-        limits = calculate_bpm_intervals(state.long_term_bpm, self.params)
         if not limits["s1_s2_min"] <= delay <= limits["s1_s2_max"]:
             return None
-        s1, weak, s2 = (
-            calculate_peak_prominence(idx, self.audio_envelope, state.trough_indices,
-                                      detail_cache=state.peak_prominence_detail_cache)
-            for idx in (first, middle, second)
-        )
+        s1, weak, s2 = map(state.prominence, (first, middle, second))
         threshold = param(self.params, "noise_prominence_threshold")
         if weak < s1 * threshold and weak < s2:
             return (

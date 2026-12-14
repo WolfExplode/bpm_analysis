@@ -130,7 +130,6 @@ DEFAULT_PARAMS = {
     # Contractility: S1/S2 prominence ratio. Expected from history (past N pairs) or BPM power-curve fallback.
     "contractility_expected_use_history": True,   # If True, expected S1/S2 = mean of last N accepted pairs; else BPM power curve.
     "contractility_expected_history_count": 8,   # Number of past S1/S2 ratios to average.
-    "contractility_expected_history_min": 1,      # Min history length before using average (else BPM fallback).
     "contractility_pair_rate_window_sec": 5.0,    # Pair rate in this window blends history vs BPM: 100% pairs → use history; lower → blend toward BPM.
     # BPM fallback: power curve expected_ratio = low + (high - low) * ((BPM - bpm_min) / (bpm_max - bpm_min)) ** exponent.
     "contractility_bpm_min": 60,                 # BPM at which ratio = low_ratio.
@@ -163,7 +162,6 @@ DEFAULT_PARAMS = {
     # Expected systole (S1→S2) from past pairs (when enabled, overrides BPM-based expected for the V-shape)
     "s1_s2_expected_use_history": True,         # If True, expected = mean of last N accepted systole (S1→S2) intervals; else BPM-based.
     "s1_s2_expected_history_count": 10,        # Number of past systole (S1→S2) intervals to average.
-    "s1_s2_expected_history_min": 1,           # Minimum history length before using average (else fallback to BPM).
 
     # =================================================================================
     # 5. Rhythm Plausibility & Validation

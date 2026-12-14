@@ -49,6 +49,34 @@ The comparison excludes tooltip text and boundary metadata.
   callers of `PeakClassifier` now supply the curve as `pass1_bpm` instead of
   the former `pass1_bpm_prior` callback. The public analysis entry point is unchanged.
 
+## Pass 1 and Pass 2 simplification, 2026-12-14
+
+We compared the default pipeline at `bb5d6ac` with the simplified classifier
+on the same 3,945 recordings. For each pass we compared raw peak indices,
+accepted S1 indices and each candidate's label and three label scores. All
+7,890 pass results matched. Final S1 samples, S1/S2 pairs, state names and
+boundary samples, BPM summaries and curves, peak and recovery times, gap
+overlays and measured phase curves also matched. The comparison excludes
+diagnostic wording.
+
+Both versions scored 99.701% manual S1 micro-F1 at ±100 ms and 99.653% at
+±60 ms, using the live annotations from the [Pass 3 comparison](pass3-ablation.md).
+The corresponding pooled scores were 98.302% and 97.812%. The historical
+ablation table below uses earlier manual annotations. We used exact agreement
+of predictions as the acceptance criterion so uncertain labels could not
+favor either version.
+
+* Pair scoring now returns confidence directly. A counter tracks consecutive
+  rejected peaks and resets on an accepted pair or lone S1. Neither calculation
+  reads the diagnostic records.
+* Each candidate uses one set of BPM intervals. Timing and S1/S2 prominence
+  use one bounded pair history with separate window lengths. Paired and lone
+  S1s share the prominence penalty calculation with their original thresholds.
+* The unused `contractility_expected_history_min` and
+  `s1_s2_expected_history_min` settings were removed. Both calculations
+  still start when half their configured window is available, rounded down
+  with a minimum of one pair. Older settings files may produce stale-key warnings.
+
 ## Accuracy tradeoffs
 
 S1 micro-F1 in percent at ±100 ms. Group F is included in PhysioNet.

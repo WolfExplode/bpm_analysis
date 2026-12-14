@@ -21,7 +21,8 @@ python -m pytest
 | `test_engine.py`            | `engine.run`        | auto-switch-algorithm decision (switch on pass / fewer reasons, keep on tie) |
 | `test_time_utils.py`        | `engine.time_utils` | fixed-epoch datetime, dense grid edge cases, linear raster interp/extrap |
 | `test_peak_utils.py`        | `engine.peak_utils` | `PeakType` classification, prominence math, scalar vs vectorized cache parity |
-| `test_peak_label_scores.py` | `engine.peak_label_scores` | label-mass clipping, S2-hint logic, final-confidence extraction |
+| `test_peak_label_scores.py` | `engine.peak_label_scores` | label-mass clipping and S2-hint logic |
+| `test_detector_inputs.py` | `engine.classifier` | Shared candidates, pair ordering, score propagation, timing and prominence histories, and noise runs |
 | `test_confidence_engine.py` | `engine.confidence_engine` | interval expectations and pairing-confidence lenses |
 | `test_hrv.py`               | `engine.hrv`        | MAD outlier masks, duration clamps, windowed RMSSD/SDNN |
 | `test_noise_segments.py`    | `engine.noise_segments` | HF noise-segment detection and interval merging |

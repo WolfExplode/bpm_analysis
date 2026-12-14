@@ -7,28 +7,12 @@ for pass 3+ and tooling—not as a generative model over labels.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Dict, Optional
 
 # Keys stored on each classification dict under "label_scores".
 LABEL_SCORE_S1 = "S1"
 LABEL_SCORE_S2 = "S2"
 LABEL_SCORE_NOISE = "noise"
-
-
-def extract_pairing_final_confidence_from_steps(steps: List[Dict[str, Any]]) -> float:
-    """Final pairing confidence from attempt_pair steps (prefers step name 'Final', else last result)."""
-    if not steps:
-        return 0.0
-    for s in reversed(steps):
-        if s.get("step") == "Final":
-            try:
-                return float(s.get("result", 0.0))
-            except (TypeError, ValueError):
-                return 0.0
-    try:
-        return float(steps[-1].get("result", 0.0))
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def _clip01(x: float) -> float:
