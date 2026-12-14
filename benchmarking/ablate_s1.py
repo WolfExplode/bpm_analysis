@@ -36,7 +36,7 @@ def study_model(name):
         return dict(data)
 
 
-def counts(ref, pred, second, windows, manual, tol):
+def counts(ref, pred, second, windows, manual, tol, *, regions=None):
     # Native manual scoring matches before excluding unlabelled extras. Public
     # datasets clip predictions to labelled windows before matching.
     def inside(a):
@@ -60,13 +60,25 @@ def counts(ref, pred, second, windows, manual, tol):
                 best, distance = j, delta
         if best is not None:
             used[best] = matched[i] = True
+    extras = ~used & inside(pred)
+    if regions is not None:
+        # Restrict after one-to-one matching to avoid artificial boundary errors.
+        def included(times):
+            selected = np.zeros(len(times), dtype=bool)
+            for a, b in regions:
+                selected |= (times >= a) & (times <= b)
+            return selected
+
+        keep = included(ref)
+        ref, matched = ref[keep], matched[keep]
+        extras &= included(pred)
     misses = ref[~matched]
     flips = 0
     if len(second):
         j = second.searchsorted(misses)
         distance = np.minimum(abs(second[j - 1] - misses), abs(second[np.minimum(j, len(second) - 1)] - misses))
         flips = np.count_nonzero(distance <= tol)
-    return [int(matched.sum()), len(misses), int((~used & inside(pred)).sum()), int(flips)]
+    return [int(matched.sum()), len(misses), int(extras.sum()), int(flips)]
 
 
 def variants(path, names):

@@ -31,6 +31,74 @@ from .peak_label_scores import (
 from .config import param
 
 
+def envelope_candidates(audio_envelope: np.ndarray, sample_rate: int, params: Dict, height_threshold: np.ndarray) -> np.ndarray:
+    """Finds all potential peaks above the given height threshold."""
+    prominence_thresh = np.quantile(audio_envelope, params['peak_prominence_quantile'])
+    min_peak_dist_samples = int(params['min_peak_distance_sec'] * sample_rate)
+    peaks, _ = find_peaks(audio_envelope, height=height_threshold, prominence=prominence_thresh, distance=min_peak_dist_samples)
+    logging.info("Found %d raw peaks using dynamic height threshold.", len(peaks))
+    return _refine_peaks_by_center_of_mass(peaks, audio_envelope, sample_rate, params)
+
+
+def _refine_peaks_by_center_of_mass(peaks, envelope, sample_rate, params):
+    """
+    Refines each peak to the super-Gaussian-weighted center-of-mass of the envelope
+    in a window around it. If two refined positions are within 50 ms, keeps the one
+    with higher weighted mass (drops the smaller / noisier one).
+    """
+    if len(peaks) == 0:
+        return peaks
+    n_samples = len(envelope)
+    window_ms = float(param(params, "peak_refine_window_ms"))
+    max_shift_ms = float(param(params, "peak_refine_max_shift_ms"))
+    n_exp = float(param(params, "peak_refine_super_gaussian_n"))
+    window_samples = int(window_ms * sample_rate / 1000)
+    half = max(1, window_samples // 2)
+    max_shift_samples = max(0, int(max_shift_ms * sample_rate / 1000))
+    # Sigma so that flat top spans center; standard choice ~ window/4
+    sigma = max(1.0, window_samples / 4.0)
+    min_dist_samples = max(1, int(0.05 * sample_rate))  # 50 ms
+
+    refined_with_mass: List[Tuple[int, float]] = []
+    for peak_idx in peaks:
+        left = max(0, peak_idx - half)
+        right = min(n_samples - 1, peak_idx + half)
+        t = np.arange(left, right + 1, dtype=np.float64)
+        dist = np.abs(t - peak_idx)
+        weights = np.exp(-((dist / sigma) ** n_exp))
+        weighted_env = weights * envelope[left : right + 1]
+        mass = float(np.sum(weighted_env))
+        if mass <= 0:
+            refined_idx = int(peak_idx)
+        else:
+            com = float(np.sum(t * weighted_env) / mass)
+            com_clipped = np.clip(
+                com,
+                peak_idx - max_shift_samples,
+                peak_idx + max_shift_samples,
+            )
+            refined_idx = int(round(com_clipped))
+            refined_idx = max(0, min(n_samples - 1, refined_idx))
+        refined_with_mass.append((refined_idx, mass))
+
+    refined_with_mass.sort(key=lambda x: x[0])
+    result: List[Tuple[int, float]] = []
+    for index, mass in refined_with_mass:
+        if not result or index - result[-1][0] >= min_dist_samples:
+            result.append((index, mass))
+        elif mass > result[-1][1]:
+            result[-1] = (index, mass)
+
+    out = np.array([index for index, _ in result], dtype=peaks.dtype)
+    if len(out) < len(peaks):
+        logging.info(
+            "Peak refinement: %d -> %d peaks after CoM shift and 50 ms merge.",
+            len(peaks),
+            len(out),
+        )
+    return out
+
+
 class PeakCandidates(NamedTuple):
     """Read-only inputs shared by both classification passes on one envelope."""
     indices: np.ndarray
@@ -58,8 +126,7 @@ class PeakClassifier:
         )
 
         if candidates is None:
-            raw = self._find_raw_peaks(precomputed_noise_floor.values)
-            peaks = self._refine_peaks_by_center_of_mass(raw)
+            peaks = envelope_candidates(audio_envelope, sample_rate, params, precomputed_noise_floor.values)
             candidates = PeakCandidates(
                 peaks, build_peak_prominence_detail_cache(peaks, audio_envelope, precomputed_troughs, sample_rate)
             )
@@ -201,73 +268,6 @@ class PeakClassifier:
             self.state.analysis_data["pass2_lt_bpm_times"] = t_grid
             self.state.analysis_data["pass2_lt_bpm"] = bpm_grid
         return final_peaks, self.state.all_peaks, self.state.analysis_data
-
-    def _find_raw_peaks(self, height_threshold: np.ndarray) -> np.ndarray:
-        """Finds all potential peaks above the given height threshold."""
-        prominence_thresh = np.quantile(self.audio_envelope, self.params['peak_prominence_quantile'])
-        min_peak_dist_samples = int(self.params['min_peak_distance_sec'] * self.sample_rate)
-        peaks, _ = find_peaks(self.audio_envelope, height=height_threshold, prominence=prominence_thresh, distance=min_peak_dist_samples)
-        logging.info("Found %d raw peaks using dynamic height threshold.", len(peaks))
-        return peaks
-
-    def _refine_peaks_by_center_of_mass(self, peaks: np.ndarray) -> np.ndarray:
-        """
-        Refines each peak to the super-Gaussian-weighted center-of-mass of the envelope
-        in a window around it. If two refined positions are within 50 ms, keeps the one
-        with higher weighted mass (drops the smaller / noisier one).
-        """
-        if len(peaks) == 0:
-            return peaks
-        envelope = self.audio_envelope
-        n_samples = len(envelope)
-        window_ms = float(param(self.params, "peak_refine_window_ms"))
-        max_shift_ms = float(param(self.params, "peak_refine_max_shift_ms"))
-        n_exp = float(param(self.params, "peak_refine_super_gaussian_n"))
-        window_samples = int(window_ms * self.sample_rate / 1000)
-        half = max(1, window_samples // 2)
-        max_shift_samples = max(0, int(max_shift_ms * self.sample_rate / 1000))
-        # Sigma so that flat top spans center; standard choice ~ window/4
-        sigma = max(1.0, window_samples / 4.0)
-        min_dist_samples = max(1, int(0.05 * self.sample_rate))  # 50 ms
-
-        refined_with_mass: List[Tuple[int, float]] = []
-        for peak_idx in peaks:
-            left = max(0, peak_idx - half)
-            right = min(n_samples - 1, peak_idx + half)
-            t = np.arange(left, right + 1, dtype=np.float64)
-            dist = np.abs(t - peak_idx)
-            weights = np.exp(-((dist / sigma) ** n_exp))
-            weighted_env = weights * envelope[left : right + 1]
-            mass = float(np.sum(weighted_env))
-            if mass <= 0:
-                refined_idx = int(peak_idx)
-            else:
-                com = float(np.sum(t * weighted_env) / mass)
-                com_clipped = np.clip(
-                    com,
-                    peak_idx - max_shift_samples,
-                    peak_idx + max_shift_samples,
-                )
-                refined_idx = int(round(com_clipped))
-                refined_idx = max(0, min(n_samples - 1, refined_idx))
-            refined_with_mass.append((refined_idx, mass))
-
-        refined_with_mass.sort(key=lambda x: x[0])
-        result: List[Tuple[int, float]] = []
-        for index, mass in refined_with_mass:
-            if not result or index - result[-1][0] >= min_dist_samples:
-                result.append((index, mass))
-            elif mass > result[-1][1]:
-                result[-1] = (index, mass)
-
-        out = np.array([index for index, _ in result], dtype=peaks.dtype)
-        if len(out) < len(peaks):
-            logging.info(
-                "Peak refinement: %d -> %d peaks after CoM shift and 50 ms merge.",
-                len(peaks),
-                len(out),
-            )
-        return out
 
     def _classify_lone_peak(self, peak_idx: int, failed_pair: PairResult, expected_rr: float):
         """Validates if an unpaired peak is a Lone S1 or Noise."""

@@ -47,9 +47,11 @@ def manual_training():
     return files
 
 
-def training_candidates(path, q):
+def training_candidates(path, q, reference=None):
     with np.load(path) as data:
         d = dict(data)
+    if reference is not None:
+        d["labels"], d["windows"] = reference
     sr, raw, env = int(d["sr"]), d["raw"], d["env"]
     probs = d["probs"] if q is None else q
     extra = sc.frame_candidates(raw, env, sr, probs, DEFAULT_PARAMS["s1_frame_candidate_threshold"])
@@ -73,6 +75,21 @@ def training_rows(path, q, features=unified_features):
     ] + [y[valid]]
 
 
+def context_model():
+    from sklearn.ensemble import HistGradientBoostingClassifier
+
+    return HistGradientBoostingClassifier(
+        max_iter=350,
+        max_leaf_nodes=23,
+        max_depth=6,
+        min_samples_leaf=35,
+        learning_rate=0.09,
+        l2_regularization=2,
+        early_stopping=False,
+        random_state=42,
+    )
+
+
 if __name__ == "__main__":
     from .train_s1_classifier import fit_model, export_model
     import argparse
@@ -85,20 +102,9 @@ if __name__ == "__main__":
     (CACHE / "fitted.txt").write_text("".join(p.stem + "\n" for p in files), encoding="utf8")
     files.update({p: None for p in sorted((CACHE / "fit").glob("*.npz"))})
     if args.context:
-        from sklearn.ensemble import HistGradientBoostingClassifier
-
         seeded, raw, y = zip(*(training_rows(p, q, context_features) for p, q in files.items()))
         for key, x in (("context", seeded), ("independent_context", raw)):
-            model = HistGradientBoostingClassifier(
-                max_iter=350,
-                max_leaf_nodes=23,
-                max_depth=6,
-                min_samples_leaf=35,
-                learning_rate=0.09,
-                l2_regularization=2,
-                early_stopping=False,
-                random_state=42,
-            )
+            model = context_model()
             model.fit(np.vstack(x), np.concatenate(y))
             export_model(model, CACHE / (key + ".npz"))
         raise SystemExit(0)

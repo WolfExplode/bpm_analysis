@@ -44,7 +44,7 @@ def test_second_pass_reuses_only_candidate_inputs(monkeypatch):
     def unexpected(*args):
         pytest.fail("second pass repeated peak extraction")
 
-    monkeypatch.setattr(PeakClassifier, "_find_raw_peaks", unexpected)
+    monkeypatch.setattr("pcg.engine.classifier.envelope_candidates", unexpected)
     second = PeakClassifier(env, 600, DEFAULT_PARAMS.copy(), 60, *args, candidates=first.candidates)
     assert second.state.candidate_beats == []
     assert second.state.peak_classifications is not first.state.peak_classifications
