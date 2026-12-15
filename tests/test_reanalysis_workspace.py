@@ -102,11 +102,13 @@ def test_save_as_remembers_last_label_folder(workspace, tmp_path, monkeypatch):
     save_choices = iter((str(saved_folder / name), "", "", ""))
     starts = []
 
-    def choose_save_path(_parent, _title, start, _filter):
+    def choose_save_path(_parent, _title, start, _filter, *, options):
+        assert options & QtWidgets.QFileDialog.Option.DontConfirmOverwrite
         starts.append(start)
         return next(save_choices), ""
 
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", choose_save_path)
+    (saved_folder / name).write_text("previous contents", encoding="utf-8")
     assert workspace.save_annotation()
     assert an.load(saved_folder / name) == workspace.doc.ann
     assert not workspace.save_annotation()

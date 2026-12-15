@@ -1903,7 +1903,7 @@ class Workspace(QtWidgets.QWidget):
             start = folder / an.sidecar_path(self.path).name
             path, _ = QtWidgets.QFileDialog.getSaveFileName(
                 self, "Save Annotation (recording is in a protected folder)", str(start),
-                f"Annotations (*{an.SUFFIX})")
+                f"Annotations (*{an.SUFFIX})", options=QtWidgets.QFileDialog.Option.DontConfirmOverwrite)
             if not path:
                 return False
             target = Path(path)
