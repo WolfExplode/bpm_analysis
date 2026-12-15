@@ -1,7 +1,7 @@
 """
 Example script: load example_data.mat, train (or load model), run segmentation, optionally plot.
 
-Run from repo root with:
+Run from references/springer2015 with:
   python -m springer_hsmm.run_example [--mat PATH] [--model PATH] [--save-model PATH] [--plot]
 """
 
@@ -23,7 +23,7 @@ def main() -> None:
     parser.add_argument(
         "--mat",
         default=None,
-        help="Path to example_data.mat (default: lookup in logistic-regression-hsmm-based-heart-sound-segmentation-1.0)",
+        help="Path to example_data.mat (default: lookup in Logistic Regression-HSMM-based Heart Sound Segmentation)",
     )
     parser.add_argument(
         "--model",
@@ -56,7 +56,7 @@ def main() -> None:
         base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         mat_path = os.path.join(
             base,
-            "logistic-regression-hsmm-based-heart-sound-segmentation-1.0",
+            "Logistic Regression-HSMM-based Heart Sound Segmentation",
             "example_data.mat",
         )
     if not os.path.isfile(mat_path):

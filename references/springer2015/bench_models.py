@@ -3,7 +3,7 @@
 Samples N recordings, runs all 4 trained models, prints aggregate F1 table.
 
 Usage:
-    python springer2015/bench_models.py [--n 50] [--seed 0]
+    python references/springer2015/bench_models.py [--n 50] [--seed 0]
 """
 
 import argparse
@@ -17,7 +17,7 @@ import numpy as np
 import soundfile as sf
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
+_ROOT = os.path.dirname(os.path.dirname(_HERE))
 _BENCH = os.path.join(_ROOT, "benchmarking")
 for _p in (_HERE, _ROOT, _BENCH):
     if _p not in sys.path:

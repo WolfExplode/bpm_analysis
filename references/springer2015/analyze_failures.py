@@ -4,7 +4,7 @@ Runs all 4 models on N sampled CirCor recordings, compares per-file F1,
 and correlates failure patterns with CirCor metadata.
 
 Usage:
-    python springer2015/analyze_failures.py [--n 200] [--seed 0] [--threshold 0.5]
+    python references/springer2015/analyze_failures.py [--n 200] [--seed 0] [--threshold 0.5]
 """
 
 import argparse
@@ -20,7 +20,7 @@ import pandas as pd
 import soundfile as sf
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
+_ROOT = os.path.dirname(os.path.dirname(_HERE))
 _BENCH = os.path.join(_ROOT, "benchmarking")
 for _p in (_HERE, _ROOT, _BENCH):
     if _p not in sys.path:

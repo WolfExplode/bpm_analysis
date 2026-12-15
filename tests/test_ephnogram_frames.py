@@ -1,5 +1,3 @@
-import numpy as np
-
 from benchmarking.ephnogram_frames import IGNORE, window_labels
 
 

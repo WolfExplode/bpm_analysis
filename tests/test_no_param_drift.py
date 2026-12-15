@@ -17,7 +17,7 @@ from pcg.engine import config
 # that happen to share a key name (e.g. the ui_settings dict `s`) are exempt.
 PARAMS_RECEIVERS = {"params", "self.params", "pc"}
 
-_SKIP_DIRS = {"springer2015", "venv", ".venv", "build", "dist", "tests"}
+_SKIP_DIRS = {"references", "venv", ".venv", "build", "dist", "tests"}
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

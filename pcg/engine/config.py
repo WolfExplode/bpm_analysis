@@ -1,6 +1,6 @@
 # config.py
 # Default parameters for the analysis engine (pcg/engine). The only place parameters are tuned;
-# the app has no parameter editor. Run settings (algorithm, auto-switch, start offset) override per run.
+# the app has no parameter editor. The start offset can be set per recording.
 # Values are tuned for typical PCG recordings from consumer hardware.
 # See Documentation.md "Parameter Tuning Rationale" for reasoning behind specific values.
 
@@ -266,26 +266,8 @@ DEFAULT_PARAMS = {
     "pass4_emission_weight": 0.7,                   # Balance between spectral emissions (1.0) and BPM-prior only (0.0). Tune when emission quality is uncertain.
 
     # =================================================================================
-    # 9. Springer 2015 HSMM Algorithm (alternative to the native multi-pass pipeline)
+    # 9. BPM Failure Detection (diagnostic only)
     # =================================================================================
-    # When True, replaces passes 1/2/3 with the Springer 2015 HSMM segmenter.
-    # springer_model: filename of the .npz model in springer2015/. Best options:
-    #   cristhian_potes_model.npz  — pretrained weights, 84.9% F1@60ms on CirCor (recommended)
-    #   springer_original.npz      — same weights reproduced from example_data.mat, 84.5%
-    #   springer_circor_trained.npz — retrained on CirCor, 81.5%
-    #   springer_pn2016_trained.npz — retrained on PhysioNet 2016, 80.6%
-    "use_springer_algorithm": False,
-    "springer_model": "cristhian_potes_model.npz",
-
-    # =================================================================================
-    # 10. BPM Failure Detection (algorithm-agnostic post-hoc plausibility gate)
-    # =================================================================================
-    # Heuristics applied to the raw (pre-smoothing) instant BPM series, common to both
-    # the native pipeline and Springer mode. Flags a run as likely-failed (tracking
-    # lost lock, double-counted/missed beats) without needing ground truth. See
-    # hrv.detect_bpm_failure(). When auto_switch_algorithm is False (default) this is
-    # flag-only; when True, the engine retries the other algorithm on a flagged run
-    # and keeps whichever result passes (or fails less badly).
     "bpm_min_physiological": 30.0,       # BPM below this is flagged as implausible.
     "bpm_max_physiological": 220.0,      # BPM above this is flagged as implausible.
     "bpm_jump_ratio_threshold": 1.35,        # Consecutive-beat ratio (higher/lower) beyond this counts as a "jump".
@@ -295,12 +277,6 @@ DEFAULT_PARAMS = {
     "bpm_trailing_coverage_frac": 0.9,   # Detected beats must reach at least this fraction of the recording duration.
     "bpm_min_beats_for_fraction_checks": 8,  # Below this many beats, jump/range fractions are too noisy
                                               # (one bad beat can be 50-100% of the total) to judge reliably.
-    # When True, a flagged run is retried once with the other algorithm (native <-> Springer);
-    # the pipeline keeps whichever of the two has fewer plausibility-gate failure reasons (ties
-    # keep the original, to avoid flip-flopping on files where both algorithms struggle equally).
-    # Costs up to 2x runtime, but only on files that actually trip the gate.
-    "auto_switch_algorithm": False,
-
 }
 
 def param(params: dict, key: str):

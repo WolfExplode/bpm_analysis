@@ -4,9 +4,9 @@ Reads WAV + TSV pairs, converts ground-truth spans directly to per-frame state
 labels at feat_fs (bypassing label_pcg_states, which expects ECG-onset positions).
 
 Usage:
-    python springer2015/train_on_circor.py [--root DIR] [--out FILE] [--n N] [--seed S]
+    python references/springer2015/train_on_circor.py [--root DIR] [--out FILE] [--n N] [--seed S]
 
-Output defaults to springer2015/springer_circor_trained.npz.
+Output defaults to references/springer2015/springer_circor_trained.npz.
 Pass that path to compare_circor.py via --model to evaluate it.
 """
 
@@ -20,7 +20,7 @@ import numpy as np
 import soundfile as sf
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
+_ROOT = os.path.dirname(os.path.dirname(_HERE))
 for _p in (_HERE, _ROOT):
     if _p not in sys.path:
         sys.path.insert(0, _p)

@@ -5,7 +5,6 @@ pandas>=2.3.0
 bottleneck>=1.4.0   # optional pandas accelerator for the rolling-window code
 librosa>=0.11.0
 soundfile>=0.12
-PyWavelets          # Springer HSMM features (springer2015/springer_hsmm)
 
 # ── Recordings ───────────────────────────────────────────────────────────────
 pydub>=0.25.1       # fallback decoder (via FFmpeg) for formats libsndfile can't read
@@ -16,5 +15,4 @@ pyqtgraph>=0.13.7
 sounddevice>=0.4
 
 # Not needed by the app: scripts/hr_reactivity.py (standalone smartwatch tool) also uses
-# plotly + ttkbootstrap, and springer2015/compare_circor.py uses plotly. Install those
-# separately if you run them.
+# plotly + ttkbootstrap. See references/ for comparison dependencies.

@@ -20,10 +20,8 @@ from .widgets import PillDelegate
 COLS = ["Recording", "Start BPM", "Skip (s)", "Status", "Result", ""]
 C_NAME, C_BPM, C_START, C_STATUS, C_RESULT, C_STALE = range(len(COLS))
 
-# Engine stderr: log records are "LEVEL logger: message" (pcg.cli's logging format). The engine
-# logs through the root logger; Springer through its own module loggers.
+# Engine stderr: log records are "LEVEL logger: message" (pcg.cli's logging format).
 _LOG_RECORD = re.compile(r"^(DEBUG|INFO|WARNING|ERROR|CRITICAL) (\S+): ")
-_ALGORITHM_LOGGERS = ("pcg.engine", "springer")
 _PY_WARNING = re.compile(r"^\S.*:\d+: \w*Warning: ")
 
 
@@ -68,22 +66,15 @@ class RunScreen(QtWidgets.QWidget):
                          ("Remove", self.remove_selected), ("Clear", self.clear)):
             bar.addWidget(QtWidgets.QPushButton(text, clicked=fn))
         bar.addWidget(_separator())
-        self.algo = QtWidgets.QComboBox()
-        self.algo.addItems(["Native", "Springer 2015"])
-        self.auto_switch = QtWidgets.QCheckBox("Auto-switch on gate failure")
         self.jobs = QtWidgets.QSpinBox(minimum=1, maximum=32, value=self.settings.get_json("run_jobs", 4))
         self.channel = QtWidgets.QComboBox()
         self.channel.addItems(list(recording.CHANNEL_MODES))
         saved = self.settings.get_json("run_settings", {})
-        self.algo.setCurrentIndex(1 if saved.get("springer") else 0)
-        self.auto_switch.setChecked(bool(saved.get("auto_switch")))
         self.channel.setCurrentText(saved.get("channel", recording.CHANNEL_MIXED))
-        for label, w in (("Algorithm", self.algo), (None, self.auto_switch), ("Channel", self.channel),
-                         ("Jobs", self.jobs)):
-            if label:
-                lab = QtWidgets.QLabel(label)
-                lab.setProperty("tone", "muted")
-                bar.addWidget(lab)
+        for label, w in (("Channel", self.channel), ("Jobs", self.jobs)):
+            lab = QtWidgets.QLabel(label)
+            lab.setProperty("tone", "muted")
+            bar.addWidget(lab)
             bar.addWidget(w)
             bar.addSpacing(6)
         bar.addStretch(1)
@@ -325,10 +316,8 @@ class RunScreen(QtWidgets.QWidget):
 
     # ── running ──────────────────────────────────────────────────────────
     def run_settings(self) -> batch.RunSettings:
-        s = batch.RunSettings(springer=self.algo.currentIndex() == 1, auto_switch=self.auto_switch.isChecked(),
-                              channel=self.channel.currentText(), jobs=self.jobs.value())
-        self.settings.set_json("run_settings", {"springer": s.springer, "auto_switch": s.auto_switch,
-                                                "channel": s.channel})
+        s = batch.RunSettings(channel=self.channel.currentText(), jobs=self.jobs.value())
+        self.settings.set_json("run_settings", {"channel": s.channel})
         self.settings.set_json("run_jobs", s.jobs)
         return s
 
@@ -368,8 +357,7 @@ class RunScreen(QtWidgets.QWidget):
             w.finished.connect(lambda paths, err, p=r.path: self._finished(p, paths, err))
             self.workers[r.path] = w
             hint = r.bpm_override if r.bpm_override is not None else batch.start_bpm_from_filename(r.path)
-            w.start(r.path, str(self.library.root), springer=self._settings.springer,
-                    auto_switch=self._settings.auto_switch, channel=self._settings.channel,
+            w.start(r.path, str(self.library.root), channel=self._settings.channel,
                     start_sec=r.start_sec, bpm_hint=hint)
             self._set_status(r.path, "starting…")
 
@@ -400,7 +388,7 @@ class RunScreen(QtWidgets.QWidget):
             row.in_py_warning = False
             level, name = m.group(1), m.group(2)
             self._log_line(row, line, basic=level not in ("DEBUG", "INFO"),
-                           verbose=name == "root" or name.startswith(_ALGORITHM_LOGGERS))
+                           verbose=name == "root" or name.startswith("pcg.engine"))
             return
         if _PY_WARNING.match(line):
             row.in_py_warning = True  # its source line follows, indented

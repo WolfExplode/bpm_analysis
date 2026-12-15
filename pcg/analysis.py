@@ -35,11 +35,10 @@ from pcg.engine.traces import Trace, describe, state_segments
 FORMAT_VERSION = 1
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _ENGINE_DIR = _REPO_ROOT / "pcg" / "engine"
-_SPRINGER_DIR = _REPO_ROOT / "springer2015" / "springer_hsmm"
 _CONFIG_FILE = _ENGINE_DIR / "config.py"
 
 # Run settings a user picks per run (run screen / CLI). Everything else comes from config.py.
-RUN_SETTING_KEYS = ("use_springer_algorithm", "auto_switch_algorithm", "analysis_start_sec")
+RUN_SETTING_KEYS = ("analysis_start_sec",)
 
 ProgressFn = Callable[[str], None]
 
@@ -100,7 +99,7 @@ class Analysis:
     start_bpm_hint: Optional[float]
     code_fingerprint: str
     algorithm_used: str
-    algorithm_switch_reason: Optional[str]
+    algorithm_switch_reason: Optional[str]  # Historical library entries only
     sample_rate: int
     duration_sec: float        # recording duration
     time_offset_sec: float     # engine time zero on the recording clock
@@ -143,7 +142,6 @@ def code_fingerprint() -> str:
     """Hash of the engine's source (config.py excluded: parameters are compared separately)."""
     h = hashlib.blake2b(digest_size=12)
     files = sorted(p for p in _ENGINE_DIR.rglob("*.py") if p != _CONFIG_FILE)
-    files += sorted(_SPRINGER_DIR.glob("*.py"))
     for p in files:
         h.update(p.relative_to(_REPO_ROOT).as_posix().encode())
         h.update(p.read_bytes().replace(b"\r\n", b"\n"))
@@ -157,7 +155,7 @@ def current_config_params() -> Dict[str, Any]:
 
 def effective_params(run_settings: Dict[str, Any], config_params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     params = dict(config_params if config_params is not None else current_config_params())
-    params.update(run_settings)
+    params.update((k, v) for k, v in run_settings.items() if k in RUN_SETTING_KEYS)
     return params
 
 
@@ -290,7 +288,7 @@ def build(
                 start_bpm_hint=start_bpm_hint,
                 code_fingerprint=code_fp,
                 algorithm_used=result.algorithm_used,
-                algorithm_switch_reason=result.algorithm_switch_reason,
+                algorithm_switch_reason=None,
                 sample_rate=int(result.sample_rate),
                 duration_sec=duration if duration else result.duration_sec + offset,
                 time_offset_sec=offset,
@@ -415,7 +413,7 @@ def load(path: os.PathLike | str) -> Analysis:
         fingerprint=m["fingerprint"], channel=m["channel"], recording_name=m["recording_name"],
         created=m["created"], params=m["params"], run_settings=m["run_settings"],
         start_bpm_hint=m["start_bpm_hint"], code_fingerprint=m["code_fingerprint"],
-        algorithm_used=m["algorithm_used"], algorithm_switch_reason=m["algorithm_switch_reason"],
+        algorithm_used=m["algorithm_used"], algorithm_switch_reason=m.get("algorithm_switch_reason"),
         sample_rate=m["sample_rate"], duration_sec=m["duration_sec"], time_offset_sec=m["time_offset_sec"],
         summary=m["summary"], peaks=peaks, states=states, traces=traces,
         defects=[Defect(d["kind"], d["start"], d["end"], d["message"]) for d in m["defects"]],

@@ -8,7 +8,7 @@ reasoning) and raises the CirCor benchmark, without regressing the native corpus
 
 ## Research
 
-- [Springer algorithm notes](../algorithms/springer2015.md) — modified-Springer
+- [Springer algorithm notes](../../references/springer2015/notes.md) — modified-Springer
   HSMM: global HR + time-varying Gaussian **duration model**, LR emissions,
   duration-dependent Viterbi over the whole sequence. The holistic decoder lineage.
 - [Sepehri, pediatric ECG-free segmentation](https://www.sciencedirect.com/science/article/abs/pii/S0169260709002909):
@@ -68,4 +68,4 @@ errors stay 431–432 for thr ≤ 0.08, climb to 500+ above it.
 Experiments 1–8 left documented `(Evaluated, off: …)` params in config so the
 findings aren't re-discovered. Headline conclusion they establish: **no single
 hand-crafted cue orients S1/S2 above ~125 bpm** — that needs the learned
-multi-feature HSMM emission model (springer2015.md), a larger future build.
+multi-feature HSMM emission model (see the Springer notes), a larger future build.

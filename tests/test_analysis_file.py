@@ -32,6 +32,17 @@ def _analysis(**over):
     return a
 
 
+def test_historical_analysis_keeps_provenance(tmp_path):
+    path = tmp_path / "old.analysis.zip"
+    old = _analysis(algorithm_used="springer", algorithm_switch_reason="historical retry",
+                    run_settings={"use_springer_algorithm": True})
+    A.save(old, path)
+    restored = A.load(path)
+    assert restored.algorithm_used == "springer"
+    assert restored.algorithm_switch_reason == "historical retry"
+    assert "use_springer_algorithm" not in A.effective_params(restored.run_settings)
+
+
 def test_round_trip(tmp_path):
     a = _analysis()
     p = tmp_path / "x.analysis.zip"

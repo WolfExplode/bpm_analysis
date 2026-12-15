@@ -14,7 +14,7 @@ plus a table of per-file Se / PPV / F1 (S1 detection vs GT, reusing
 benchmarking/bench_scoring) for Springer and for your pipeline.
 
 Usage:
-    python springer2015/compare_circor.py [--root DIR] [--n 6] [--seed 0] [--out DIR]
+    python references/springer2015/compare_circor.py [--root DIR] [--n 6] [--seed 0] [--out DIR]
 """
 
 import argparse
@@ -28,7 +28,7 @@ import numpy as np
 import soundfile as sf
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)  # repo root (the main codebase)
+_ROOT = os.path.dirname(os.path.dirname(_HERE))  # repo root (the main codebase)
 _BENCH = os.path.join(_ROOT, "benchmarking")
 for _p in (_HERE, _ROOT, _BENCH):
     if _p not in sys.path:
@@ -503,9 +503,9 @@ def main() -> None:
     if not os.path.isfile(args.model):
         print(f"Missing {args.model}.", file=sys.stderr)
         if args.model == MODEL_NPZ:
-            print("Run: python springer2015/port_pretrained_model.py", file=sys.stderr)
+            print("Run: python references/springer2015/port_pretrained_model.py", file=sys.stderr)
         else:
-            print("Run: python springer2015/train_on_circor.py", file=sys.stderr)
+            print("Run: python references/springer2015/train_on_circor.py", file=sys.stderr)
         sys.exit(1)
 
     # Resolve recordings list

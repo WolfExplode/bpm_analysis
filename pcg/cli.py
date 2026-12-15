@@ -51,11 +51,8 @@ def cmd_analyze(args) -> int:
     if not paths:
         print("no audio files found", file=sys.stderr)
         return 1
-    settings = batch.RunSettings(springer=args.springer, auto_switch=args.auto_switch,
-                                 channel=args.channel, jobs=args.jobs)
+    settings = batch.RunSettings(channel=args.channel, jobs=args.jobs)
     jobs = [batch.Job(str(p), args.bpm, args.start) for p in paths]
-    if settings.effective_jobs < settings.jobs:
-        print("note: Springer/auto-switch runs one recording at a time (memory)", file=sys.stderr)
 
     def on_progress(path: str, msg: str) -> None:
         if args.progress_json:
@@ -114,7 +111,7 @@ def cmd_reanalyze_range(args) -> int:
             print(json.dumps({"progress": message}), flush=True)
 
     try:
-        result = run_range(args.recording, args.t_from, args.t_to, algorithm=args.algorithm,
+        result = run_range(args.recording, args.t_from, args.t_to,
                            channel=args.channel, context_sec=args.context, bpm_hint=args.bpm, progress=progress)
     except Exception as exc:
         if args.progress_json:
@@ -231,8 +228,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("analyze", help="run the engine on recordings")
     p.add_argument("paths", nargs="+")
-    p.add_argument("--springer", action="store_true", help="use the Springer 2015 HSMM instead of the native passes")
-    p.add_argument("--auto-switch", action="store_true", help="retry with the other algorithm when the gate fails")
     p.add_argument("--channel", choices=recording.CHANNEL_MODES, default=recording.CHANNEL_MIXED)
     p.add_argument("--start", type=float, default=0.0, help="skip this many seconds at the start")
     p.add_argument("--bpm", type=float, default=None, help="start BPM hint (default: from the filename tag)")
@@ -246,10 +241,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("recording")
     p.add_argument("--from", dest="t_from", type=float, required=True)
     p.add_argument("--to", dest="t_to", type=float, required=True)
-    p.add_argument("--algorithm", choices=("springer", "native"), default="springer")
     p.add_argument("--channel", choices=("mixed", "left", "right"), default="mixed")
     p.add_argument("--context", type=float, default=15.0, help="seconds of surrounding audio on each side")
-    p.add_argument("--bpm", type=float, help="optional BPM hint for either algorithm")
+    p.add_argument("--bpm", type=float, help="optional BPM hint")
     p.add_argument("--progress-json", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_reanalyze_range)
 

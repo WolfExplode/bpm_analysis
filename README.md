@@ -10,6 +10,10 @@ It analyzes audio recordings of heart sounds to detect heartbeats and graphs the
 
 ## Overview
 
+Full recordings and selected ranges use the same native engine. A failed BPM
+plausibility check flags the result for review. It never triggers a retry.
+[Reference projects](references/README.md) are kept separately for comparisons.
+
 ```
 pcg/
   engine/        the algorithm: PCG audio in, beats / states / BPM out (pure computation)
@@ -37,7 +41,7 @@ For the repository layout, algorithm notes, and benchmark reports, see the [proj
 
 ## Configuration
 All engine parameters live in `pcg/engine/config.py` — the only place they are tuned; the app has
-no parameter editor. Per-run settings (algorithm, auto-switch, channel, start offset, start-BPM
+no parameter editor. Per-run settings (channel, start offset, start-BPM
 hint) are chosen on the run screen or the CLI. `tests/test_engine_boundary.py` keeps UI and file
 code out of the engine.
 
@@ -56,7 +60,7 @@ python -m pcg                      # the app (run screen + workspace)
 python -m pcg app path/to/rec.wav  # open one recording in the workspace
 ```
 
-**Run screen:** drop recordings or folders, pick the algorithm / auto-switch / channel / parallel
+**Run screen:** drop recordings or folders, pick the channel / parallel
 jobs, optionally set a start BPM or skip per row, then Run. Double-click a row to open it.
 "Write BPM into filenames" renames the selected recordings with their `[start,min-maxbpm]` tag.
 
@@ -93,12 +97,12 @@ so a later endpoint cannot bridge renewed exertion just because BPM has fallen a
 | ] / [ | next / previous Defect or Disagreement |
 | Ctrl+Z / Ctrl+Shift+Z / Ctrl+S | undo / redo / save Annotation |
 | Ctrl+R | re-run the engine in a fresh process (picks up code edits) |
-| Ctrl+Shift+R | re-detect and re-label the selected range with Springer or Native |
+| Ctrl+Shift+R | re-detect and re-label the selected range |
 | Ctrl+Shift+C | copy the visible window as text for an LLM |
 
 To re-label just part of a recording, **Shift+drag** a range and click **Re-label
-selection…** (Ctrl+Shift+R). Choose Springer 2015 or Native, optionally supply a BPM
-hint, then run. Both algorithms process original audio with up to 15 seconds of
+selection…** (Ctrl+Shift+R). Optionally supply a BPM
+hint, then run. The engine processes original audio with up to 15 seconds of
 context on each side. Only Annotation labels inside the selection are replaced;
 sounds crossing its edges are clipped, preserving their portions outside it.
 The edit is one undo step (Ctrl+Z) and is saved only with Ctrl+S. The full Analysis
@@ -110,8 +114,8 @@ is in progress, its result is discarded so your edits are preserved.
 
 ```bash
 python -m pcg analyze inputs/ -j 8 --rename      # analyze, store in the library, tag filenames
-python -m pcg analyze rec.wav --springer --start 5
-python -m pcg reanalyze-range rec.wav --from 120 --to 126 --algorithm springer --bpm 90
+python -m pcg analyze rec.wav --start 5
+python -m pcg reanalyze-range rec.wav --from 120 --to 126 --bpm 90
 python -m pcg inspect rec.wav --from 120 --to 126 # the same text as Ctrl+Shift+C
 python -m pcg export rec.wav --bpm-csv bpm.csv [--source annotation] --summary summary.txt
 python -m pcg rename inputs/                      # write BPM tags from existing Analyses
@@ -121,8 +125,7 @@ python -m pcg rename inputs/                      # write BPM tags from existing
 and `--context SECONDS` (default 15 per side). It returns the selected S1/S2 spans
 as JSON on the recording's clock and writes no Annotation or library files.
 
-The start-BPM hint defaults to the filename tag. Springer and auto-switch runs always go one at a
-time: the Springer HSMM needs several GB of memory per minute of audio. For breakpoint debugging,
+The start-BPM hint defaults to the filename tag. For breakpoint debugging,
 run `python -m pcg analyze <file>` under a debugger.
 
 ## Testing

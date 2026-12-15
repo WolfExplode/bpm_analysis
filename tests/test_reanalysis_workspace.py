@@ -45,7 +45,7 @@ def pending_workspace(workspace, monkeypatch):
 
 
 def result():
-    return RangeResult(1, 2, 0, 10, "springer", (an.Span("S1", 1.5, 1.6, an.ORIGIN_ALGORITHM),))
+    return RangeResult(1, 2, 0, 10, "native", (an.Span("S1", 1.5, 1.6, an.ORIGIN_ALGORITHM),))
 
 
 def test_label_status_tracks_draft_save_and_reopen(workspace, tmp_path):
@@ -188,11 +188,11 @@ def test_switching_annotation_discards_inflight_result(pending_workspace):
     assert workspace.doc.spans == ()
 
 
-def test_dialog_routes_algorithm_and_hint(workspace, monkeypatch):
+def test_dialog_routes_channel_and_hint(workspace, monkeypatch):
     requests = []
 
     def accept(dialog):
-        dialog.findChild(QtWidgets.QComboBox).setCurrentIndex(1)
+        assert dialog.findChild(QtWidgets.QComboBox) is None
         dialog.findChild(QtWidgets.QDoubleSpinBox).setValue(100)
         return QtWidgets.QDialog.DialogCode.Accepted
 
@@ -201,13 +201,12 @@ def test_dialog_routes_algorithm_and_hint(workspace, monkeypatch):
                         lambda *args, **kwargs: requests.append((args, kwargs)))
     workspace.rerun_selection()
     assert requests[0][0] == (workspace.path, 1, 2)
-    assert requests[0][1] == {"algorithm": "native", "channel": "mixed", "bpm_hint": 100}
+    assert requests[0][1] == {"channel": "mixed", "bpm_hint": 100}
     assert not workspace.rerun_btn.isEnabled()
     assert not workspace.range_btn.isEnabled()
 
 
-@pytest.mark.parametrize("algorithm", ["springer", "native"])
-def test_worker_runs_cli_in_fresh_process(workspace, tmp_path, algorithm):
+def test_worker_runs_cli_in_fresh_process(workspace, tmp_path):
     sr = 2000
     times = np.arange(sr * 20) / sr
     signal = np.zeros_like(times)
@@ -221,11 +220,11 @@ def test_worker_runs_cli_in_fresh_process(workspace, tmp_path, algorithm):
     # Isolate protocol verification from the workspace's result application.
     worker.range_finished.disconnect(workspace._on_range_finished)
     spy = QtTest.QSignalSpy(worker.range_finished)
-    worker.start_range(str(path), 6, 8, algorithm=algorithm, channel="mixed", bpm_hint=80)
+    worker.start_range(str(path), 6, 8, channel="mixed", bpm_hint=80)
     assert spy.wait(30000), "selected-range worker did not finish"
     result, error = spy.at(0)
     assert error == ""
-    assert result.algorithm == algorithm
+    assert result.algorithm == "native"
     assert (result.start, result.end) == (6, 8)
     assert all(6 <= s.start < s.end <= 8 for s in result.spans)
     assert not list(tmp_path.glob("*.annotation.json"))

@@ -15,10 +15,10 @@ select = ["E4", "E7", "E9", "F", "W"]
 "scripts/*.py" = ["F403", "F405", "E402"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "springer2015/test_springer_modules.py"]
+testpaths = ["tests"]
 python_files = ["test_*.py"]
 pythonpath = ["."]
 addopts = "-q"
 
 [tool.pyright]
-extraPaths = ["benchmarking", "springer2015"]
+extraPaths = ["benchmarking", "references/springer2015"]

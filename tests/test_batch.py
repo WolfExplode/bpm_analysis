@@ -65,10 +65,9 @@ def test_collect_prefers_wav_and_recurses(tmp_path):
     assert got == ["a.wav", "b.flac", "sub/c.wav"]
 
 
-def test_effective_jobs_serialises_springer():
+def test_effective_jobs_respects_parallelism():
     assert batch.RunSettings(jobs=8).effective_jobs == 8
-    assert batch.RunSettings(jobs=8, springer=True).effective_jobs == 1
-    assert batch.RunSettings(jobs=8, auto_switch=True).effective_jobs == 1
+    assert batch.RunSettings(jobs=0).effective_jobs == 1
 
 
 def test_annotated_recordings_follows_renames(tmp_path):

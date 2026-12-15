@@ -72,7 +72,7 @@ HRV_LABELS = {
     "avg_bpm": "Mean BPM", "min_bpm": "Min BPM", "max_bpm": "Max BPM", "avg_rmssdc": "RMSSDc",
     "avg_sdnn": "SDNN", "avg_lf_power": "LF power", "avg_hf_power": "HF power", "avg_lf_hf_ratio": "LF/HF",
 }
-RUN_SETTING_LABELS = {"auto_switch_algorithm": "Auto-switch allowed", "analysis_start_sec": "Skipped start (s)"}
+RUN_SETTING_LABELS = {"analysis_start_sec": "Skipped start (s)"}
 
 
 def legend_label(name: str) -> str:
@@ -373,7 +373,7 @@ class Workspace(QtWidgets.QWidget):
         self.progress_label.setProperty("tone", "accent")
         self.rerun_btn = KeyButton("Re-run", "Ctrl R", clicked=self.rerun)
         self.range_btn = KeyButton("Re-label selection…", "Ctrl Shift R", clicked=self.rerun_selection)
-        self.range_btn.setToolTip("Re-detect the selected audio with Springer or Native and update its Annotation")
+        self.range_btn.setToolTip("Re-detect the selected audio and update its Annotation")
         self.cancel_btn = QtWidgets.QPushButton("Cancel", clicked=self.cancel_analysis)
         self.cancel_btn.hide()
         self.flip_btn = KeyButton("Flip S1/S2 after playhead", clicked=self.flip_at_playhead)
@@ -2037,7 +2037,6 @@ class Workspace(QtWidgets.QWidget):
         gate_text = "Failed: " + "; ".join(gate.get("reasons") or []) if gate.get("failed") else "Passed"
         run_rows = [
             ("Algorithm", a.algorithm_used, False),
-            ("Auto-switch", a.algorithm_switch_reason or "Off", False),
             ("Plausibility gate", gate_text, False),
             ("Channel", a.channel.capitalize(), False),
             ("Start BPM", f"{bpm['start_bpm']:.1f}" if bpm else "—", True),
@@ -2046,7 +2045,7 @@ class Workspace(QtWidgets.QWidget):
         run_rows += [(RUN_SETTING_LABELS.get(k, k.replace("_", " ").capitalize()),
                       ("On" if v else "Off") if isinstance(v, bool) else f"{v:g}" if isinstance(v, float) else str(v),
                       isinstance(v, (int, float)) and not isinstance(v, bool))
-                     for k, v in (a.run_settings or {}).items() if k not in ("use_springer_algorithm",)]
+                     for k, v in (a.run_settings or {}).items() if k in RUN_SETTING_LABELS]
         try:
             created = datetime.fromisoformat(a.created)
             created_text = f"{created.day} {created:%b %Y, %H:%M}"
@@ -2071,8 +2070,6 @@ class Workspace(QtWidgets.QWidget):
         rs = a.run_settings if a else {}
         self.worker.start(
             self.path, str(self.library.root),
-            springer=bool(rs.get("use_springer_algorithm", False)),
-            auto_switch=bool(rs.get("auto_switch_algorithm", False)),
             channel=a.channel if a else recording.CHANNEL_MIXED,
             start_sec=float(rs.get("analysis_start_sec", 0.0)),
             bpm_hint=a.start_bpm_hint if a else None,
@@ -2107,11 +2104,6 @@ class Workspace(QtWidgets.QWidget):
             "Undo with Ctrl+Z; save with Ctrl+S.")
         layout.addWidget(label)
         form = QtWidgets.QFormLayout()
-        algorithm = QtWidgets.QComboBox()
-        algorithm.addItem("Springer 2015", "springer")
-        algorithm.addItem("Native", "native")
-        algorithm.setCurrentIndex(algorithm.findData("native"))
-        form.addRow("Algorithm", algorithm)
         bpm = QtWidgets.QDoubleSpinBox()
         bpm.setRange(0, 300)
         bpm.setDecimals(1)
@@ -2132,7 +2124,7 @@ class Workspace(QtWidgets.QWidget):
             self.status.setText("BPM hint must be between 20 and 300, or Auto.")
             return
         self._range_target = PendingRangeEdit.capture(self.path, self.doc, a, b)
-        self.range_worker.start_range(self.path, a, b, algorithm=algorithm.currentData(),
+        self.range_worker.start_range(self.path, a, b,
                                       channel=self.analysis.channel if self.analysis else recording.CHANNEL_MIXED,
                                       bpm_hint=hint)
         self.progress_label.setText("Re-analyzing selection…")

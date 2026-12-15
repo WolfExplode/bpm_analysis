@@ -19,13 +19,13 @@ The pipeline: bandpass + spike removal → homomorphic/Hilbert/PSD (and optional
 
 ## Install
 
-From the repo root (or the directory containing `springer_hsmm`):
+Run the following commands from `references/springer2015/`.
 
 ```bash
 pip install -r springer_hsmm/requirements.txt
 ```
 
-Optional: install [PyWavelets](https://pywavelets.readthedocs.io/) for the wavelet feature (`include_wavelet_feature=True` in options). If not installed, set `include_wavelet_feature=False` or the feature step will raise.
+The example’s optional `--plot` flag also requires Matplotlib.
 
 ## Train and run (example script)
 
@@ -39,7 +39,7 @@ python -m springer_hsmm.run_example --mat path/to/example_data.mat --save-model 
 python -m springer_hsmm.run_example --mat path/to/example_data.mat --model springer_model.npz --test-index 5 --plot
 ```
 
-If `example_data.mat` is in `logistic-regression-hsmm-based-heart-sound-segmentation-1.0/` next to this repo, you can omit `--mat`.
+If `example_data.mat` is in `Logistic Regression-HSMM-based Heart Sound Segmentation/` beside `springer_hsmm/`, you can omit `--mat`.
 
 ## Use as a library
 

@@ -213,28 +213,24 @@ class AnalyzeWorker(QtCore.QObject):
     def running(self) -> bool:
         return self.proc is not None and self.proc.state() != QtCore.QProcess.ProcessState.NotRunning
 
-    def start(self, recording_path: str, library: str, *, springer: bool, auto_switch: bool, channel: str,
+    def start(self, recording_path: str, library: str, *, channel: str,
               start_sec: float, bpm_hint: Optional[float]) -> None:
         if self.running:
             return
         args = ["-m", "pcg", "--library", library, "analyze", recording_path, "--progress-json", "-v",
                 "--channel", channel, "--start", str(start_sec)]
-        if springer:
-            args.append("--springer")
-        if auto_switch:
-            args.append("--auto-switch")
         if bpm_hint is not None:
             args += ["--bpm", str(bpm_hint)]
         self._range_mode = False
         self.started.emit(recording_path)
         self._start_process(args)
 
-    def start_range(self, recording_path: str, start: float, end: float, *, algorithm: str,
+    def start_range(self, recording_path: str, start: float, end: float, *,
                     channel: str, bpm_hint: Optional[float] = None) -> None:
         if self.running:
             return
         args = ["-m", "pcg", "reanalyze-range", recording_path, "--progress-json",
-                "--from", str(start), "--to", str(end), "--algorithm", algorithm, "--channel", channel]
+                "--from", str(start), "--to", str(end), "--channel", channel]
         if bpm_hint is not None:
             args += ["--bpm", str(bpm_hint)]
         self._range_mode = True

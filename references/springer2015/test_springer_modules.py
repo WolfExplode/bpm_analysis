@@ -1,4 +1,4 @@
-"""Unit tests for springer2015/springer_hsmm modules."""
+"""Unit tests for references/springer2015/springer_hsmm modules."""
 import numpy as np
 
 from springer_hsmm.signal import (

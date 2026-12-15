@@ -161,7 +161,7 @@ pcg/
   batch.py       run queue, BPM filename rename, start BPM from filename
   cli.py         analyze / inspect / export
   app/           Qt workspace + run screen
-benchmarking/, debug_helpers/, springer2015/   imports updated
+benchmarking/, debug_helpers/, references/springer2015/   imports updated
 ```
 
 `config.py` (engine parameters) stays the only place parameters are tuned. The app has
@@ -224,7 +224,7 @@ Each lane has a legend column listing its traces in pipeline order; traces toggl
 individually there, and hovering an entry fades the lane's other traces. Debug-stage chips
 (Preprocessing, Pass 1–3) decide which stages' traces the legends offer; Result traces and
 default-visible ones are always offered. Lane/trace/stage visibility persists per user. Also: a summary
-panel (BPM range, HRV, plausibility-gate result, algorithm used / switch reason).
+panel (BPM range, HRV, plausibility-gate result, algorithm used).
 
 ### Audio
 
@@ -260,10 +260,9 @@ panel (BPM range, HRV, plausibility-gate result, algorithm used / switch reason)
 - **Ctrl+R** re-runs the engine on the open Recording in a fresh worker process, so code
   edits are picked up without restarting the app. Cancellable; UI never blocks.
 - After a re-run the view (zoom window, visible traces, Annotation) stays exactly in place.
-- **Ctrl+Shift+R / Re-label selection…** re-detects the Shift+drag selection with
-  Springer 2015 or Native in a fresh, cancellable worker process. An optional BPM
-  hint seeds Native or supplies Springer's duration prior; Auto derives rhythm
-  from the audio. Both paths analyse original audio, on the current channel,
+- **Ctrl+Shift+R / Re-label selection…** re-detects the Shift+drag selection in a fresh, cancellable worker process. An optional BPM
+  hint seeds the initial estimate. Auto derives rhythm
+  from the audio. The engine analyses original audio, on the current channel,
   with up to 15 seconds of context on each side. Only the selected Annotation
   range is replaced, in one undo step, with no automatic save. Boundary sounds
   are clipped to preserve all portions outside the selection. The full Analysis
@@ -283,7 +282,7 @@ panel (BPM range, HRV, plausibility-gate result, algorithm used / switch reason)
 ## 7. Run screen
 
 - A queue of Recordings → Analyses. Add by drop or picker.
-- Run-wide settings: algorithm, auto-switch, parallel jobs, channel mode.
+- Run-wide settings: parallel jobs, channel mode.
 - Per-Recording overrides: start-BPM hint (or from filename), analysis start offset.
 - Rows show progress, result (BPM range or gate failure), stale badge; double-click opens
   the workspace.

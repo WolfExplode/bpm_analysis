@@ -5,7 +5,7 @@ the pipeline is correct. Differences expected due to random sampling in
 train_band_pi_matrices_springer, but sign patterns and magnitudes should align.
 
 Usage:
-    python springer2015/train_on_springer_original.py [--out FILE] [--seed N]
+    python references/springer2015/train_on_springer_original.py [--out FILE] [--seed N]
 """
 
 import argparse
@@ -16,7 +16,7 @@ import numpy as np
 import scipy.io as sio
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
+_ROOT = os.path.dirname(os.path.dirname(_HERE))
 for _p in (_HERE, _ROOT):
     if _p not in sys.path:
         sys.path.insert(0, _p)

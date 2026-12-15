@@ -21,8 +21,9 @@ from springer_hsmm.model_io import save_springer_model
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _MAT_DIR = os.path.join(
     _HERE,
-    "logistic-regression-hsmm-based-heart-sound-segmentation-1.0",
-    "cristhian_potes-204",
+    "Logistic Regression-HSMM-based Heart Sound Segmentation",
+    "Classification of Heart Sound Recordings The PhysioNet_Computing in Cardiology Challenge 2016",
+    "cristhian_potes-204 Score 0.8602",
 )
 _OUT = os.path.join(_HERE, "cristhian_potes_model.npz")
 

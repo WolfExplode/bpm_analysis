@@ -26,24 +26,16 @@ log = logging.getLogger(__name__)
 @dataclass
 class RunSettings:
     """Run-wide choices (run screen / CLI). Engine tuning lives only in config.py."""
-    springer: bool = False
-    auto_switch: bool = False
     channel: str = recording.CHANNEL_MIXED
     jobs: int = 1
 
     def engine_settings(self, start_sec: float = 0.0) -> Dict:
         return {
-            "use_springer_algorithm": self.springer,
-            "auto_switch_algorithm": self.auto_switch,
             "analysis_start_sec": float(start_sec),
         }
 
     @property
     def effective_jobs(self) -> int:
-        # The Springer HSMM's memory grows steeply with duration (several GB per minute of
-        # high-rate audio), so anything that may run it is never parallelised.
-        if self.springer or self.auto_switch:
-            return 1
         return max(1, int(self.jobs))
 
 

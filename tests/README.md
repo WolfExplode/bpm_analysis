@@ -18,7 +18,7 @@ python -m pytest
 | `test_engine_boundary.py`   | `pcg/engine`        | engine files import only the engine (relative) and third-party compute packages; importing `pcg.engine` loads no `pcg.*` app module and no UI/output package |
 | `test_no_param_drift.py`    | whole repo          | parameters are read with `param(params, key)`, never `params.get(key, <literal>)` |
 | `test_config.py`            | `engine.config`     | param schema, `validate_params` warns once per unknown key, `param` fallback |
-| `test_engine.py`            | `engine.run`        | auto-switch-algorithm decision (switch on pass / fewer reasons, keep on tie) |
+| `test_engine.py`            | `engine.run`        | single native run on gate failure with legacy settings |
 | `test_time_utils.py`        | `engine.time_utils` | fixed-epoch datetime, dense grid edge cases, linear raster interp/extrap |
 | `test_peak_utils.py`        | `engine.peak_utils` | `PeakType` classification, prominence math, scalar vs vectorized cache parity |
 | `test_peak_label_scores.py` | `engine.peak_label_scores` | label-mass clipping and S2-hint logic |
@@ -36,9 +36,9 @@ python -m pytest
 | `test_state_overlap.py`, `test_coverage_detector.py`, `test_state_sequence.py`, `test_peak_state_mismatch.py` | `engine.defects.*` | the four invariant checks behind Defects |
 | `test_analysis_file.py`     | `pcg.analysis`, `pcg.recording`, `engine.traces` | Analysis zip round trip, staleness (params / engine code, not run settings), library paths, Trace validation / shifting / windowing, fingerprint stable across rename and WAV↔FLAC but not trimming, fingerprint cache, channel extraction, protected folders |
 | `test_annotation.py`        | `pcg.annotation`    | every edit keeps spans sorted and non-overlapping (incl. 2000 random edits), seeding/clipping from algorithm states, replace-region, BPM from S1 (Noisy intervals excluded), Disagreements (vs a brute-force reference), derived states, JSON round trip, fingerprint matching |
-| `test_batch.py`             | `pcg.batch`         | filename BPM tags (parse priority, strip/format), BPM rename incl. the Annotation sidecar, input collection (WAV preferred), Springer runs serialised, annotated recordings found after renames |
-| `test_reanalysis.py`        | `pcg.reanalysis`, `recording`, `annotation`, `cli` | selected audio/context/channel extraction, recording-clock alignment, boundary preservation, empty/invalid results, both complete algorithm pipelines on synthetic PCG, JSON without saving |
-| `test_reanalysis_workspace.py` | `app.workspace`, `app.state` | range algorithm/BPM choice, undo/redo, cancellation/failure, in-flight edits, stale Annotation results, real CLI subprocess protocol for both algorithms |
+| `test_batch.py`             | `pcg.batch`         | filename BPM tags (parse priority, strip/format), BPM rename incl. the Annotation sidecar, input collection (WAV preferred), worker count limits, annotated recordings found after renames |
+| `test_reanalysis.py`        | `pcg.reanalysis`, `recording`, `annotation`, `cli` | selected audio/context/channel extraction, recording-clock alignment, boundary preservation, empty/invalid results, native pipeline on synthetic PCG, JSON without saving |
+| `test_reanalysis_workspace.py` | `app.workspace`, `app.state` | range BPM hint, undo/redo, cancellation/failure, in-flight edits, stale Annotation results, real CLI subprocess protocol |
 
 ## Scope (intentional)
 

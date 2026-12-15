@@ -1,9 +1,9 @@
 """Retrain Springer HSMM on PhysioNet 2016 hand-corrected annotations.
 
 Usage:
-    python springer2015/train_on_physionet2016.py [--root DIR] [--out FILE] [--n N] [--seed S]
+    python references/springer2015/train_on_physionet2016.py [--root DIR] [--out FILE] [--n N] [--seed S]
 
-Output defaults to springer2015/springer_pn2016_trained.npz.
+Output defaults to references/springer2015/springer_pn2016_trained.npz.
 Pass to compare_circor.py via --model to evaluate.
 """
 
@@ -18,7 +18,7 @@ import scipy.io as sio
 import soundfile as sf
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
+_ROOT = os.path.dirname(os.path.dirname(_HERE))
 for _p in (_HERE, _ROOT):
     if _p not in sys.path:
         sys.path.insert(0, _p)

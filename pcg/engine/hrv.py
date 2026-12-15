@@ -515,9 +515,7 @@ def detect_bpm_failure(
     """
     Algorithm-agnostic post-hoc plausibility gate on a raw (pre-smoothing) instant-BPM
     series. Flags likely tracking failure (lost lock, double-counted or missed beats)
-    using only the beat-to-beat BPM sequence and its time coverage — no ground truth,
-    no algorithm-specific internals — so the same check applies to native-pipeline and
-    Springer output alike. Does not alter which algorithm ran; purely diagnostic.
+    using only the beat-to-beat BPM sequence and its time coverage. The check is diagnostic only.
 
     Returns {"failed": bool, "reasons": [str, ...], "metrics": {...}}.
     """
