@@ -13,7 +13,7 @@ from scipy.signal import butter, find_peaks, resample_poly, sosfiltfilt
 from pcg.engine.config import DEFAULT_PARAMS, param
 
 from . import circor, hr_band as hr
-from .pcg_library import ROOT
+from benchmarking.datasets import ROOT
 
 
 def channel_reader(path):

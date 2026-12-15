@@ -6,13 +6,16 @@ import sys
 import numpy as np
 import soundfile as sf
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from springer_hsmm.model_io import load_springer_model
-from springer_hsmm.options import default_springer_hsmm_options
-from springer_hsmm.run import run_springer_segmentation_algorithm
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _HERE)
+sys.path.insert(0, os.path.dirname(os.path.dirname(_HERE)))
+from benchmarking.datasets import CIRCOR_TRAINING  # noqa: E402
+from springer_hsmm.model_io import load_springer_model  # noqa: E402
+from springer_hsmm.options import default_springer_hsmm_options  # noqa: E402
+from springer_hsmm.run import run_springer_segmentation_algorithm  # noqa: E402
 
 NPZ = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cristhian_potes_model.npz")
-ROOT = r"G:\HB other\PCG Datasets\the-circor-digiscope-phonocardiogram-dataset-1.0.3\training_data"
+ROOT = str(CIRCOR_TRAINING)
 
 if not os.path.exists(NPZ):
     print(f"Missing {NPZ}")

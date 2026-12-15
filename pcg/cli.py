@@ -223,7 +223,7 @@ COMMANDS = ("analyze", "reanalyze-range", "inspect", "export", "rename", "app")
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="python -m pcg", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--library", default=None, help="Analysis library folder (default: ./library or $PCG_LIBRARY)")
+    ap.add_argument("--library", default=None, help="Override PCG_LIBRARY or the default library (checkout library/ or installed ~/.pcg/library)")
     sub = ap.add_subparsers(dest="command")
 
     p = sub.add_parser("analyze", help="run the engine on recordings")

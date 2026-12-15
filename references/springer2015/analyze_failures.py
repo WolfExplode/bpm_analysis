@@ -26,6 +26,7 @@ for _p in (_HERE, _ROOT, _BENCH):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from benchmarking.datasets import CIRCOR_ROOT  # noqa: E402
 from springer_hsmm.model_io import load_springer_model           # noqa: E402
 from springer_hsmm.options import default_springer_hsmm_options  # noqa: E402
 from springer_hsmm.run import run_springer_segmentation_algorithm  # noqa: E402
@@ -34,10 +35,6 @@ from bench_scoring import (                                       # noqa: E402
     filter_to_windows, s1_centers, s2_centers, score_file,
 )
 
-CIRCOR_ROOT = (
-    r"G:\HB other\PCG Datasets"
-    r"\the-circor-digiscope-phonocardiogram-dataset-1.0.3"
-)
 TRAINING_DATA = os.path.join(CIRCOR_ROOT, "training_data")
 METADATA_CSV  = os.path.join(CIRCOR_ROOT, "training_data.csv")
 

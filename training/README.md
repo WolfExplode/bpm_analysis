@@ -1,8 +1,9 @@
 # Model training
 
 Normal analysis uses the three NPZ files in [pcg/engine](../pcg/engine/).
-The [training dependencies](requirements.txt) add scikit-learn for the tree
-models and PyTorch for the frame network.
+Run `python -m pip install -e ".[training]"` for scikit-learn and PyTorch.
+The [dataset root](../benchmarking/README.md#dataset-locations) supplies the
+default CirCor training data. Use `--root` for a different training directory.
 
 Run from the repository root. These commands write the production weights by
 default. Use `--output` with a different path to keep a candidate separate.

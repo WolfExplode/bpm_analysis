@@ -5,7 +5,8 @@ from pathlib import Path
 import numpy as np
 from scipy.signal import butter, sosfiltfilt
 
-from benchmarking.adapters.auricle import ROOT, channel_reader
+from benchmarking.datasets import ROOT
+from benchmarking.adapters.auricle import channel_reader
 
 
 def features(path):

@@ -1,19 +1,19 @@
-# config.py
-# Default parameters for the analysis engine (pcg/engine). The only place parameters are tuned;
-# the app has no parameter editor. The start offset can be set per recording.
-# Values are tuned for typical PCG recordings from consumer hardware.
+"""Engine defaults, grouped by purpose and flattened for saved analyses and overrides.
 
+Keep this file self-contained. The workspace also loads it directly from disk
+when checking whether an analysis is still current.
+"""
 import logging
 
-DEFAULT_PARAMS = {
+MODEL_PARAMS = {
     "enable_s1_classifier": True,  # Refine native S1 anchors using sound shape and local rhythm.
     "s1_frame_candidate_threshold": 0.3,  # Frame-model P(S1) at which a beat with no envelope candidate becomes one (1 = off).
     "s1_frame_evidence_weight": 1.0,  # Multiple of the frame model's S1 log odds added to each candidate's classifier score.
     "s1_frame_evidence_clip": 1.0,  # Limit on the frame model's S1 log odds before weighting, so the rhythm cost can still outvote it.
-    # =================================================================================
-    # 1. General & Preprocessing Settings
-    # Controls the initial loading and filtering of the audio.
-    # =================================================================================
+}
+
+ALGORITHM_PARAMS = {
+    # Preprocessing and envelope extraction
     "analysis_start_sec": 0.0,    # Discard this many seconds from the start of the recording before any processing (e.g. skip a noisy lead-in). 0 = use the full file.
 
     # Main preprocessing: target sample rate and bandpass (single wide band before envelope); typical PCG range for S1/S2.
@@ -53,10 +53,7 @@ DEFAULT_PARAMS = {
     # If merged+expanded HF-noise intervals cover more than this fraction of the file, discard all segments (unreliable gate: clipping, overload, low Nyquist).
     "noise_segment_max_coverage": 0.40,
 
-    # =================================================================================
-    # 2. Signal Feature Detection
-    # Governs the initial identification of peaks and troughs in the audio envelope.
-    # =================================================================================
+    # Peak and trough detection
     "min_peak_distance_sec": 0.1,        # I Adjusted This✔ Minimum time allowed between any two raw peaks.
     "peak_prominence_quantile": 0.50,    # Min prominence = this quantile of envelope. Higher reduces false peaks (e.g. Hilbert ripple).
     "trough_prominence_quantile": 0.3,   # How much a dip must stand out to be considered a 'trough'.
@@ -66,20 +63,12 @@ DEFAULT_PARAMS = {
     "peak_refine_max_shift_ms": 40,      # Cap shift so noisy envelope cannot pull peak more than this (ms).
     "peak_refine_super_gaussian_n": 5,   # Super-Gaussian exponent (flat top); higher = more flat top.
 
-    # =================================================================================
-    # 3. Noise estimation
-    # Rules for calculating the dynamic noise floor.
-    # =================================================================================
+    # Dynamic noise floor
     "noise_floor_quantile": 0.25,        # Quantile of troughs used to calculate the noise floor. lower = more sensitive to noise.
     "noise_window_sec": 2.5,               # I Adjusted This✔ Rolling window in seconds. smaller means more sensitive to noise.
     "trough_rejection_multiplier": 6.0, # I Adjusted This✔ A trough N-times higher than the draft noise floor is rejected.
-    # I wanted to keep this value high to be conservative
 
-    # =================================================================================
-    # 4. S1/S2 Pairing & Confidence Engine
-    # The core logic for identifying S1→S2 (systole) pairs based on timing and physiology.
-    # =================================================================================
-    # --- 4.1. Core Pairing Rules ---
+    # Pairing and confidence
     "pairing_confidence_threshold": 0.50,      # Confidence score required to classify two peaks as an S1→S2 (systole) pair.
     "pass1_pairing_confidence_threshold": 0.7, # Pass 1 only: min S1→S2 (systole) pairing confidence for anchor beats (overrides pairing_confidence_threshold for that run).
     "s1_s2_interval_cap_sec": 0.4,             # The absolute maximum time (seconds) allowed between S1 and S2.
@@ -105,7 +94,7 @@ DEFAULT_PARAMS = {
     "noise_prominence_threshold": 0.35,   # Peaks below this ratio are "suspect noise"
     "enable_lookahead_skipping": True,    # Enable/disable lookahead skipping
 
-    # --- 4.2. Physiology-Based Confidence Adjustment ---
+    # Physiology-Based Confidence Adjustment
     "stability_history_window": 20,         # Number of recent beats used to determine rhythm stability.
     "stability_confidence_floor": 0.7,      # I Adjusted This✔ At 0% pairing success, confidence is multiplied by this.
     "stability_confidence_ceiling": 1.3,    # I Adjusted This✔ At 100% pairing success, confidence is multiplied by this (e.g., a 10% boost).
@@ -137,7 +126,7 @@ DEFAULT_PARAMS = {
     # Mirrors lone_s1_min_prominence_ratio; kept separate so paired and lone guardrails can diverge if needed.
     "paired_s1_min_prominence_ratio": 0.4,
 
-    # --- 4.3. V-Shaped Interval: boost near expected, penalty outside ---
+    # V-Shaped Interval: boost near expected, penalty outside
     # Linear boost from 0 at expected±zero_crossing to max at expected; linear penalty outside that band.
     "interval_v_penalty_max": 0.75,              # Max penalty (multiplicative) at ramp ends.
     "interval_v_boost_max": 0.6,                # Max boost at expected: confidence *= (1 + boost). 0 at zero-crossing boundaries.
@@ -149,17 +138,13 @@ DEFAULT_PARAMS = {
     "s1_s2_expected_use_history": True,         # If True, expected = mean of last N accepted systole (S1→S2) intervals; else BPM-based.
     "s1_s2_expected_history_count": 10,        # Number of past systole (S1→S2) intervals to average.
 
-    # =================================================================================
-    # 5. Rhythm Plausibility & Validation
-    # Rules for the algorithm's long-term BPM belief and beat-to-beat timing checks.
-    # =================================================================================
-    # --- 5.1. Long-Term BPM Belief ---
+    # BPM belief and Lone S1 validation
     "min_bpm": 40,                          # Absolute minimum BPM the algorithm will consider valid.
     "max_bpm": 240,                         # Absolute maximum BPM the algorithm will consider valid.
     "bpm_belief_learning_rate": 0.05,       # EMA weight for each new beat; lower = smoother but slower to track changes.
     "bpm_belief_max_change_per_beat": 3.0,  # Speed limiter: max BPM shift allowed per beat (scaled by interval length).
 
-    # --- 5.2. Lone S1 Gradient Confidence Engine ---
+    # Lone S1 Gradient Confidence Engine
     "lone_s1_confidence_threshold": 0.50, # Final combined score needed to be accepted as a Lone S1.
     "lone_s1_rhythm_weight": 0.65,         # The weight given to the rhythmic timing score (0.0 to 1.0).
     "lone_s1_amplitude_weight": 0.35,      # The weight given to the amplitude consistency score.
@@ -168,16 +153,11 @@ DEFAULT_PARAMS = {
     "lone_s1_forward_s1_vs_s2_min_ratio": 1.69,  # Forward check: current peak must be at least this × the next peak's amplitude to be treated as S1 rather than S2. Tuned empirically.
     "lone_s1_min_prominence_ratio": 0.4,  # A Lone S1 below this fraction of the recent high-quality S1 baseline (top-20% of last ~20 S1s) is linearly penalised (full veto at 0). Tuned empirically.
 
-    # =================================================================================
-    # 6. Pass 3 — Dense state timeline from Pass 2
-    # =================================================================================
-
-    # --- 6.1 Noise repair (global modifier after the initial timeline exists) ---
+    # Pass 3 noise repair and phase decisions
     "pass3_calculate_noisy_regions": True,  # HF strip: prefer pass3 windows from noise_event_segments. Sensitivity is noise_segment_gate_quantile / noise_segment_gate_min_amplitude (not this flag alone).
     # If enabled and HF-noise windows exist: clear state labels inside those spans and rebuild the full S1→systole→S2→diastole sequence.
     "pass3_enable_noise_repair": True,
 
-    # --- 6.1.1 Pass 3 phase decision ---
     # The timing lens uses this ceiling to decide when gap durations are informative.
     "pass3_global_phase_bpm_ceiling": 125.0,
     "pass3_interval_phase_relabel": True,
@@ -189,23 +169,13 @@ DEFAULT_PARAMS = {
     # where gap durations wobble without a real swap.
     "pass3_phase_stick_margin": 0.5,
 
-    # --- 6.2 Large-gap plot diagnostics ---
-    "pass3_calculate_large_gaps": True,
-    "pass3_gap_recovery_peak_prominence_quantile_insensitive": 0.75,  # Higher = fewer peaks, more likely real S1/S2.
-    "pass3_gap_recovery_peak_prominence_quantile_sensitive": 0.5,    # Lower = more peaks; used as an "anything at all here?" scan.
-    "pass3_gap_recovery_height_scale": 0.85,              # Multiply dynamic noise-floor threshold (if available).
-    "pass3_gap_min_prom_to_noise_floor": 6.0,             # Minimum median peak prominence relative to local noise.
-
-    # --- 6.3 Final state timeline — envelope boundary paint ---
+    # State boundaries
     "pass3_state_s1_window_ms": 120.0,          # Ceiling (ms) on how far transient edge detection may extend around each S1 peak.
     "pass3_state_s2_window_ms": 120.0,          # Same for S2.
     "pass3_state_edge_alpha": 0.03,             # Transient edge threshold as a fraction of weighted peak height (lower → wider S1/S2 regions).
     "pass3_state_edge_n_exp": 4.0,              # Super-Gaussian exponent for edge weighting (higher → harder cap at window edge). Keep ≤ peak_refine_super_gaussian_n.
 
-    # =================================================================================
-    # 7. Output, HRV & Reporting
-    # Controls for the final BPM, HRV and interval calculations
-    # =================================================================================
+    # BPM, interval and HRV metrics
     "output_smoothing_window_sec": 3,        # Time window (seconds) for smoothing the final BPM curve for display (Gaussian σ ≈ window/3; lower = less smoothing).
     "hrv_window_size_beats": 40,             # Sliding window size (in beats) for HRV calculation.
     "hrv_step_size_beats": 5,                # How many beats the HRV window moves in each step.
@@ -225,10 +195,17 @@ DEFAULT_PARAMS = {
     "diastole_duration_clamp_min_sec": 0.02,  # S2→next S1 / diastole segment floor.
     "diastole_duration_clamp_max_sec": 3.0,  # Ceiling for absurd gaps/mislabels.
     "contractility_average_window_sec": 1.0, # Time to average S1/S2 contractility (the contractility trace): long-term (contractility vs BPM), short-term (S1 vs inhale/exhale)
+}
 
-    # =================================================================================
-    # 8. BPM Failure Detection (diagnostic only)
-    # =================================================================================
+DIAGNOSTIC_PARAMS = {
+    # Large-gap overlays
+    "pass3_calculate_large_gaps": True,
+    "pass3_gap_recovery_peak_prominence_quantile_insensitive": 0.75,  # Higher = fewer peaks, more likely real S1/S2.
+    "pass3_gap_recovery_peak_prominence_quantile_sensitive": 0.5,    # Lower = more peaks; used as an "anything at all here?" scan.
+    "pass3_gap_recovery_height_scale": 0.85,              # Multiply dynamic noise-floor threshold (if available).
+    "pass3_gap_min_prom_to_noise_floor": 6.0,             # Minimum median peak prominence relative to local noise.
+
+    # BPM plausibility warnings
     "bpm_min_physiological": 30.0,       # BPM below this is flagged as implausible.
     "bpm_max_physiological": 220.0,      # BPM above this is flagged as implausible.
     "bpm_jump_ratio_threshold": 1.35,        # Consecutive-beat ratio (higher/lower) beyond this counts as a "jump".
@@ -237,8 +214,10 @@ DEFAULT_PARAMS = {
                                           # also the minimum absolute trailing dropout before rule 4 fires.
     "bpm_trailing_coverage_frac": 0.9,   # Detected beats must reach at least this fraction of the recording duration.
     "bpm_min_beats_for_fraction_checks": 8,  # Below this many beats, jump/range fractions are too noisy
-                                              # (one bad beat can be 50-100% of the total) to judge reliably.
 }
+
+DEFAULT_PARAMS = {**MODEL_PARAMS, **ALGORITHM_PARAMS, **DIAGNOSTIC_PARAMS}
+
 
 def param(params: dict, key: str):
     """Return params[key], falling back to DEFAULT_PARAMS as the single source of truth.
@@ -257,6 +236,7 @@ def param(params: dict, key: str):
 
 # Keys already warned about — each unknown key is logged once per process, not once per file.
 _warned_unknown_param_keys: set = set()
+
 
 def validate_params(params: dict) -> None:
     """Warn once per process for any key in params not present in DEFAULT_PARAMS.

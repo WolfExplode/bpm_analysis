@@ -9,8 +9,7 @@ from typing import Callable, List, Optional
 from PySide6 import QtCore
 
 from pcg import annotation as an
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
+from pcg.analysis import source_root
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -37,7 +36,7 @@ class Settings:
 
     @property
     def protected_folders(self) -> List[str]:
-        return self.get_json("protected_folders", [str(REPO_ROOT / "inputs")])
+        return self.get_json("protected_folders", [str((source_root() or Path.cwd()) / "inputs")])
 
     @protected_folders.setter
     def protected_folders(self, folders: List[str]) -> None:
@@ -242,7 +241,8 @@ class AnalyzeWorker(QtCore.QObject):
         if self.proc is not None:
             self.proc.deleteLater()
         self.proc = QtCore.QProcess(self)
-        self.proc.setWorkingDirectory(str(REPO_ROOT))
+        if root := source_root():
+            self.proc.setWorkingDirectory(str(root))
         env = QtCore.QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONIOENCODING", "utf-8")
         env.insert("PYTHONUNBUFFERED", "1")

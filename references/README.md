@@ -18,11 +18,10 @@ HSMM. See the [algorithm notes](springer2015/notes.md) and
 | Convert or reproduce the original weights | `port_pretrained_model.py`, `train_on_springer_original.py` |
 | Retrain on a different dataset | `train_on_circor.py`, `train_on_physionet2016.py` |
 
-Run these commands from the repository root in an environment with the
-[development dependencies](../requirements-dev.txt).
+Run from the repository root. See [dataset locations](../benchmarking/README.md#dataset-locations) for the shared defaults.
 
 ```sh
-python -m pip install -r references/springer2015/requirements.txt
+python -m pip install -e ".[dev,springer]"
 python -m pytest references/springer2015
 python references/springer2015/compare_circor.py --help
 python references/springer2015/compare_hr_band.py --help

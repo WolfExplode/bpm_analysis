@@ -6,7 +6,8 @@ import tempfile
 from pathlib import Path
 
 from . import hr_band
-from .pcg_library import ROOT, score
+from benchmarking.datasets import ROOT
+from .pcg_library import score
 import numpy as np
 import soundfile as sf
 from scipy.io import loadmat

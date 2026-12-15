@@ -51,3 +51,12 @@ def test_param_unknown_key_raises():
     import pytest
     with pytest.raises(KeyError):
         config.param({}, "totally_made_up_key")
+
+
+def test_parameter_groups_are_disjoint_and_reloadable():
+    from pcg.analysis import current_config_params
+
+    groups = config.MODEL_PARAMS, config.ALGORITHM_PARAMS, config.DIAGNOSTIC_PARAMS
+    assert sum(map(len, groups)) == len(config.DEFAULT_PARAMS)
+    assert {key: value for group in groups for key, value in group.items()} == config.DEFAULT_PARAMS
+    assert current_config_params() == config.DEFAULT_PARAMS

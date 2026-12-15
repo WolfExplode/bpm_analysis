@@ -1,6 +1,8 @@
 # Heartbeat BPM Analyzer
 
-A heuristic algorithm for phonocardiogram (PCG) analysis. It detects heart sounds in audio recordings of a heartbeat, labels each as S1 or S2, and plots beats-per-minute over time. Built to extract clinical-grade timing from consumer-grade recordings.
+The native pipeline detects heart sounds in phonocardiogram (PCG) recordings,
+labels S1 and S2, and estimates BPM over time. It combines timing rules with
+trained frame, S1 and phase models. The workspace supports review and annotation.
 
 ## Language
 

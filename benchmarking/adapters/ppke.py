@@ -15,7 +15,7 @@ from pcg.engine.config import param
 from ..bench_scoring import score_file
 from . import circor
 from benchmarking.params import benchmark_params
-from .pcg_library import ROOT
+from benchmarking.datasets import ROOT
 
 
 def s1_labels(data, duration):

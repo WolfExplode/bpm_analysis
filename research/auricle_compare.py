@@ -12,7 +12,8 @@ import soundfile as sf
 
 from pcg.engine import run, sound_classifier as sc
 from pcg.engine.config import DEFAULT_PARAMS
-from benchmarking.adapters.auricle import ROOT, signals
+from benchmarking.datasets import ROOT
+from benchmarking.adapters.auricle import signals
 from .short_cycles import detect
 
 

@@ -120,52 +120,20 @@ or exported. Processing happens in the audio output callback, without encoding,
 modifying source samples, changing Analysis, or changing Annotation. Gain affects
 all sounds at a given time; it cannot separate overlapping sounds.
 
-Requirements for the native app that replaces the tkinter GUI and the Plotly HTML
-reports. Terms in **bold** are defined in [CONTEXT.md](../CONTEXT.md); the big
-decisions are recorded in [ADR 0004](adr/0004-recording-identity-by-audio-fingerprint.md)
-and [ADR 0005](adr/0005-native-python-workspace-replaces-html-reports.md).
+## 1. Workspace scope
 
-**Status (2026-10-01): implemented** on branch `new-UI` (`pcg/`). Deviations: trace kind
-"band" is called `spans`; `fft_profiles.py` was deleted whole (nothing used its non-HTML
-parts once the HTML and cross-file aggregation went); `BPM_Analyzer.spec` (PyInstaller) was
-deleted — a frozen exe can't re-run fresh engine code, which is the point of Ctrl+R.
-The spectrogram lane is computed from the playback audio (0–1 kHz) when first shown.
-
-The tool is first an instrument for debugging the algorithm, second a tool for
-producing **Annotations**. No backwards compatibility with the old GUI, HTML
-reports or file formats is required (existing annotation CSVs are converted once).
-
-## 1. Scope
-
-- **In:** workspace screen, run screen, CLI, **Analysis** and **Annotation** files,
-  **Recording** fingerprinting, porting `benchmarking/` and `tools/` to the new formats.
-- **Engine changes allowed:** instrumentation only — emit named debug traces, per-peak
-  reasoning and **Defects** into the Analysis; move the systole/diastole computations
-  out of `plotting.py`. Must be behavior-preserving, verified by an old-vs-new comparison
-  of peaks, states and metrics.
-- **Out:** any change to what the algorithm decides (overlap fix, S1/S2 phase rework).
-  Those follow, using the new workspace.
-- **Deleted:** `gui.py`, `plotting.py`, `reporting.py`, HTML parts of `fft_profiles.py`,
-  `assets/`, `pipeline.py`, debug-WAV plumbing, cross-file FFT aggregation, the
-  Markdown summary/debug logs; dependencies ttkbootstrap, plotly, kaleido.
-- **Stack:** Python, Qt (PySide6) + PyQtGraph.
+The Qt workspace displays saved **Analyses**, supports **Annotation** editing
+and runs the native engine in a fresh process on demand. The spectrogram lane
+uses playback audio and is computed when first shown. See [domain terms](../CONTEXT.md),
+[recording identity](adr/0004-recording-identity-by-audio-fingerprint.md) and
+[workspace design](adr/0005-native-python-workspace-replaces-html-reports.md).
 
 ## 2. Code layout
 
-```
-pcg/
-  engine/        current engine modules, moved as-is; + traces.py, defects.py
-  recording.py   fingerprint, audio loading, channel handling, filtered playback audio
-  analysis.py    Analysis model, file format, library
-  annotation.py  Annotation model, invariants, JSON I/O
-  batch.py       run queue, BPM filename rename, start BPM from filename
-  cli.py         analyze / inspect / export
-  app/           Qt workspace + run screen
-benchmarking/, tools/, references/springer2015/   imports updated
-```
-
-`config.py` (engine parameters) stays the only place parameters are tuned. The app has
-no parameter editor.
+See the [project guide](README.md) for the repository layout. In [pcg/app](../pcg/app/),
+`workspace.py` coordinates recordings and edits, `lanes.py` handles plot gestures,
+`issues_panel.py` navigates Defects and Disagreements, and `summary.py` formats
+Analysis details. [Engine settings](../README.md#configuration) live in the engine.
 
 ## 3. Recording identity
 
@@ -305,9 +273,8 @@ Measured on a real 1-hour recording (dev machine: Ryzen 9 7900X, RTX 3090, 64 GB
 - Annotation edit → redraw (including Disagreements and rebuilt BPM) < 50 ms.
 - 2-hour recordings must work (may degrade slightly). Multi-hour recordings are out of scope.
 
-## 10. One-time migration
+## 10. Legacy annotations
 
-After the workspace exists: convert the 69 `*.wav_manual_state_sequence.csv` files to
-Annotations — keep S1/S2/noisy spans, drop systole/diastole and `bpm_at_mid`, clip the
-481 existing overlaps at the midpoint, compute fingerprints, and write a report listing
-every clip for spot-checking. Converted files are treated as complete.
+The [CSV migration tool](../tools/migrate_manual_csvs.py) converts historical
+manual state sequences to Annotation sidecars. Preview its report before using
+`--write`. The current workspace uses JSON sidecars directly.

@@ -6,7 +6,8 @@ import multiprocessing as mp
 from pathlib import Path
 from time import perf_counter
 
-from benchmarking.adapters.pcg_library import ROOT, challenge, challenge_spans, circor, pascal
+from benchmarking.datasets import ROOT
+from benchmarking.adapters.pcg_library import challenge, challenge_spans, circor, pascal
 from benchmarking import run_benchmark as manual
 from pcg.engine import run
 from pcg.engine.config import DEFAULT_PARAMS

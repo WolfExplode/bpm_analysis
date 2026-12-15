@@ -8,7 +8,7 @@ Run commands from the repository root.
 | [compare_to_annotation.py](compare_to_annotation.py) | Compare predicted sounds with saved labels |
 | [migrate_manual_csvs.py](migrate_manual_csvs.py) | Preview legacy CSV conversion. Use `--write` to save annotations. |
 | [hr_reactivity.py](hr_reactivity.py) | Analyze smartwatch data with Plotly and ttkbootstrap |
-| [DOpus_bpm_analysis.js](DOpus_bpm_analysis.js) | Directory Opus integration |
+| [DOpus_bpm_analysis.js](DOpus_bpm_analysis.js) | Directory Opus integration using the installed `pcg-workspace.exe`. Set `PCG_WORKSPACE` to its full path if it is outside PATH. |
 
 ## Defect scans
 

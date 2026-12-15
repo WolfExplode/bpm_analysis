@@ -7,7 +7,7 @@ file formats and editing rules of the workspace.
 Run:
 
 ```bash
-pip install -r requirements-dev.txt
+python -m pip install -e ".[dev]"
 python -m pytest
 ```
 
@@ -19,6 +19,7 @@ python -m pytest
 | `test_issues_panel.py` | `app.issues_panel` | filter persistence, issue navigation and list overflow |
 | `test_engine_boundary.py`   | `pcg/engine`        | engine files import only the engine (relative) and third-party compute packages; importing `pcg.engine` loads no `pcg.*` app module and no UI/output package |
 | `test_no_param_drift.py`    | whole repo          | parameters are read with `param(params, key)`, never `params.get(key, <literal>)` |
+| `test_paths.py` | `benchmarking.datasets`, `analysis` | dataset and analysis library defaults and overrides |
 | `test_config.py`            | `engine.config`     | param schema, `validate_params` warns once per unknown key, `param` fallback |
 | `test_engine.py`            | `engine.run`        | single native run on gate failure with legacy settings |
 | `test_time_utils.py`        | `engine.time_utils` | fixed-epoch datetime, dense grid edge cases, linear raster interp/extrap |

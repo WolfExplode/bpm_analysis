@@ -18,6 +18,7 @@ For installation, controls, and CLI commands, start with the [user guide](../REA
 
 ## Design and algorithms
 
+- [Native detector and model evidence](native-engine.md)
 - [Domain glossary](../CONTEXT.md)
 - [Workspace requirements](workspace-requirements.md) and [architecture decisions](adr/)
 - [Springer segmentation notes](../references/springer2015/notes.md)

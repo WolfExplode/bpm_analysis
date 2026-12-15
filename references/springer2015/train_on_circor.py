@@ -25,15 +25,13 @@ for _p in (_HERE, _ROOT):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from benchmarking.datasets import CIRCOR_TRAINING  # noqa: E402
 from springer_hsmm.features import get_springer_pcg_features  # noqa: E402
 from springer_hsmm.model_io import save_springer_model  # noqa: E402
 from springer_hsmm.options import default_springer_hsmm_options  # noqa: E402
 from springer_hsmm.train import train_band_pi_matrices_springer  # noqa: E402
 
-DEFAULT_ROOT = (
-    r"G:\HB other\PCG Datasets"
-    r"\the-circor-digiscope-phonocardiogram-dataset-1.0.3\training_data"
-)
+DEFAULT_ROOT = str(CIRCOR_TRAINING)
 DEFAULT_OUT = os.path.join(_HERE, "springer_circor_trained.npz")
 
 CODE_TO_STATE = {1: "S1", 2: "systole", 3: "S2", 4: "diastole"}

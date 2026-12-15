@@ -1,4 +1,2 @@
--r ../../requirements.txt
--r springer_hsmm/requirements.txt
-plotly
-matplotlib
+# Compatibility shortcut. Run pip from the repository root.
+-e .[springer]

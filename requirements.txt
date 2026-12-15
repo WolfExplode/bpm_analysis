@@ -1,18 +1,2 @@
-# ── Engine ───────────────────────────────────────────────────────────────────
-numpy>=2.0
-scipy>=1.14
-pandas>=2.3.0
-bottleneck>=1.4.0   # optional pandas accelerator for the rolling-window code
-librosa>=0.11.0
-soundfile>=0.12
-
-# ── Recordings ───────────────────────────────────────────────────────────────
-pydub>=0.25.1       # fallback decoder (via FFmpeg) for formats libsndfile can't read
-
-# ── Workspace app ────────────────────────────────────────────────────────────
-PySide6>=6.7
-pyqtgraph>=0.13.7
-sounddevice>=0.4
-
-# Not needed by the app: tools/hr_reactivity.py (standalone smartwatch tool) also uses
-# plotly + ttkbootstrap. See references/ for comparison dependencies.
+# Compatibility shortcut. Run pip from the repository root.
+-e .

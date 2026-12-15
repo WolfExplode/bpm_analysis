@@ -424,9 +424,14 @@ def load(path: os.PathLike | str) -> Analysis:
 # Library
 # ─────────────────────────────────────────────────────────────────────────────
 
+def source_root() -> Path | None:
+    """An editable checkout has a project file beside pcg. A wheel has no project directory."""
+    return _REPO_ROOT if (_REPO_ROOT / "pyproject.toml").is_file() else None
+
+
 def default_library_dir() -> Path:
     env = os.environ.get("PCG_LIBRARY")
-    return Path(env) if env else _REPO_ROOT / "library"
+    return Path(env) if env else (source_root() or Path.home() / ".pcg") / "library"
 
 
 class Library:

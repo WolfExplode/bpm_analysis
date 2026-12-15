@@ -54,13 +54,11 @@ from bench_scoring import (  # noqa: E402
     s2_centers,
     score_file,
 )
+from benchmarking.datasets import CIRCOR_TRAINING  # noqa: E402
 from benchmarking.params import benchmark_params  # noqa: E402
 from pcg.engine import run_analysis  # noqa: E402
 
-DEFAULT_ROOT = os.path.join(
-    os.path.dirname(_ROOT), "cardiology-research-library", "Datasets", "PCG",
-    "circor-digiscope-1.0.3", "training_data",
-)
+DEFAULT_ROOT = str(CIRCOR_TRAINING)
 CODE_TO_STATE = {1: "S1", 2: "systole", 3: "S2", 4: "diastole"}
 
 

@@ -49,6 +49,7 @@ if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf-8-s
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
 
 import logging  # noqa: E402
+from benchmarking.datasets import ROOT  # noqa: E402
 
 import numpy as np  # noqa: E402
 import soundfile as sf  # noqa: E402
@@ -227,7 +228,7 @@ def summarise(rows: List[Dict]) -> List[Dict]:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--dataset", required=True, choices=("senssmarttech", "ephnogram"))
-    ap.add_argument("--root", required=True)
+    ap.add_argument("--root", help="Explicit dataset directory (default from PCG_DATASETS)")
     ap.add_argument("--out", default=None, help="per-window CSV (summary JSON beside it)")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--max-per-band", type=int, default=0, help="0 = all valid windows")
@@ -235,6 +236,8 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=0, help="debug: first N windows only")
     args = ap.parse_args()
 
+    if args.root is None:
+        args.root = str(ROOT / ("physionet-ephnogram" if args.dataset == "ephnogram" else "senssmarttech"))
     wins = (windows_senssmarttech if args.dataset == "senssmarttech" else windows_ephnogram)(args.root)
     if args.limit:
         wins = wins[: args.limit]

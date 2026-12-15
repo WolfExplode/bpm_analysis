@@ -3,7 +3,8 @@
 Run study modules from the repository root with `python -m research.<module>`.
 The reports include commands, data requirements and result tables. Some
 experiments depend on cached predictions from earlier training runs. The
-[training dependencies](../training/requirements.txt) cover model fitting.
+[training extra](../training/README.md) covers model fitting. Configure the
+[dataset root](../benchmarking/README.md#dataset-locations) before running studies.
 
 | Study | Modules | Results |
 | --- | --- | --- |

@@ -62,3 +62,7 @@ tools/*_report.csv
 # (only needed to re-run port_pretrained_model.py / train_on_springer_original.py; committed .npz models cover comparisons)
 /references/springer2015/compare_out/
 /references/springer2015/Logistic Regression-HSMM-based Heart Sound Segmentation/
+
+# Python packaging
+*.egg-info/
+*.whl

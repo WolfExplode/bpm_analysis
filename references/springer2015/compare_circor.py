@@ -37,6 +37,7 @@ for _p in (_HERE, _ROOT, _BENCH):
 import plotly.graph_objects as go  # noqa: E402
 
 # --- Springer port (this dir) ---
+from benchmarking.datasets import CIRCOR_TRAINING  # noqa: E402
 from springer_hsmm.model_io import load_springer_model  # noqa: E402
 from springer_hsmm.options import default_springer_hsmm_options  # noqa: E402
 from springer_hsmm.run import run_springer_segmentation_algorithm  # noqa: E402
@@ -54,10 +55,7 @@ from bench_scoring import (  # noqa: E402
 from pcg.engine.config import DEFAULT_PARAMS, param  # noqa: E402
 from pcg.engine import run_analysis  # noqa: E402
 
-DEFAULT_ROOT = (
-    r"G:\HB other\PCG Datasets"
-    r"\the-circor-digiscope-phonocardiogram-dataset-1.0.3\training_data"
-)
+DEFAULT_ROOT = str(CIRCOR_TRAINING)
 MODEL_NPZ      = os.path.join(_HERE, "springer_original.npz")
 POTES_NPZ      = os.path.join(_HERE, "cristhian_potes_model.npz")
 CIRCOR_NPZ     = os.path.join(_HERE, "springer_circor_trained.npz")

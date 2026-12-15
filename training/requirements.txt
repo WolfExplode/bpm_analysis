@@ -1,3 +1,2 @@
--r ../requirements.txt
-scikit-learn
-torch
+# Compatibility shortcut. Run pip from the repository root.
+-e .[training]

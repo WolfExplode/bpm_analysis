@@ -15,14 +15,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from . import circor
+from benchmarking.datasets import ROOT
 from benchmarking.params import benchmark_params
 from ..bench_scoring import filter_to_windows, s1_centers, score_file
 from pcg.engine import correction, sound_classifier
 from pcg.engine.config import param
 from scipy.io import loadmat
-
-
-ROOT = Path(__file__).resolve().parents[3] / "cardiology-research-library/Datasets/PCG"
 
 
 def pascal(root):

@@ -23,15 +23,14 @@ for _p in (_HERE, _ROOT):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from benchmarking.datasets import PHYSIONET_2016  # noqa: E402
 from springer_hsmm.features import get_springer_pcg_features  # noqa: E402
 from springer_hsmm.label_states import label_pcg_states  # noqa: E402
 from springer_hsmm.model_io import load_springer_model, save_springer_model  # noqa: E402
 from springer_hsmm.options import default_springer_hsmm_options  # noqa: E402
 from springer_hsmm.train import train_band_pi_matrices_springer  # noqa: E402
 
-DEFAULT_ROOT = (
-    r"G:\HB other\PCG Datasets\PhysioNet Challenge2016Heart sound classification"
-)
+DEFAULT_ROOT = str(PHYSIONET_2016)
 DEFAULT_OUT = os.path.join(_HERE, "springer_pn2016_trained.npz")
 
 SETS = ("a", "b", "c", "d", "e", "f")

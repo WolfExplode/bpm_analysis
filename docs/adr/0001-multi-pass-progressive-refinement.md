@@ -1,8 +1,8 @@
 # Multi-pass progressive refinement over a single global decoder
 
-The segmentation pipeline is built as a sequence of [[CONTEXT#Pass|passes]] that each refine a single evolving [[CONTEXT#BPM/time belief|BPM/time belief]] and the per-peak guesses, trending from greedy/local (Pass 1–2 decide peak-by-peak) toward holistic/global (Pass 3 reviews and repairs the whole sequence). A global decoder (Viterbi) is intentionally left disabled.
+The segmentation pipeline is built as a sequence of [[CONTEXT#Pass|passes]] that each refine a single evolving [[CONTEXT#BPM/time belief|BPM/time belief]] and the per-peak guesses, trending from greedy/local (Pass 1–2 decide peak-by-peak) toward holistic/global (Pass 3 reviews and repairs the whole sequence). The experimental Pass 4 Viterbi decoder lives in research.
 
-## Why greedy, and why it stayed
+## Original motivation
 
 The greedy sequential approach was simply the first method that came to mind. After reading the PCG-segmentation literature it was kept deliberately, for two reasons:
 
@@ -16,4 +16,4 @@ The reference implementation (Springer 2015, logistic-regression HSMM) assumes a
 ## Consequences
 
 - The belief is **re-estimated each pass from the corrected beats**, not carried forward, so later passes benefit from denser evidence. Pass 2 reads its BPM prior from Pass 1's curve rather than from its own running decisions, so the belief never feeds off the very labels it is steering — one local mislabel cannot derail the rest of the run.
-- This is explicitly a stepping stone: now that the heuristic can produce manually-verifiable labels at scale, those labels become ground truth for a future ML-based segmenter, at which point a learned-prior Viterbi pass becomes feasible.
+- The current engine combines these passes with trained models. Pass 2 combines frame evidence and S1 classifier scores with spectral phase scores when the classifier is uncertain. Pass 3 reviews the resulting state timeline. See [model training](../../training/README.md).
