@@ -11,7 +11,7 @@ from .fit_ablation import CACHE, context_features, context_model, manual_trainin
 from pcg.engine import frame_model as fm, sound_classifier as sc
 
 
-def train():
+def train(output=CACHE / "transition.npz"):
     """Use live manual labels with the original out-of-fold frame predictions."""
     from .train_s1_classifier import export_model
 
@@ -27,7 +27,7 @@ def train():
         targets.append(y[valid])
     model = context_model()
     model.fit(np.vstack(rows), np.concatenate(targets))
-    export_model(model, CACHE / "transition.npz")
+    export_model(model, output)
 
 
 def directional_prior(times, probs):
@@ -88,17 +88,20 @@ def detect(raw, env, sr, probs, spec, variants):
         yield name, selected, fp.frame_pairs(selected, raw, sr, probs)
 
 
-def summarize(full, regions, output):
+def summarize(full, regions, output, *, irregular=None):
     """Append live manual subsets and transition windows to the full study report."""
     import io
     from .local_s1_groups import subgroups
     from .summarize_s1_study import read_results, report
 
     rows = read_results([Path(full)])
-    windows = read_results([Path(regions)])
+    windows = {"transition": read_results([Path(regions)])}
+    if irregular:
+        windows["irregular"] = read_results([Path(irregular)])
     manual = {key for key in rows if key[0] == "manual"}
-    if set(windows) != manual or any(rows[k].keys() != windows[k].keys() for k in manual):
-        raise ValueError("Window scores must cover the same manual recordings and variants")
+    for scores in windows.values():
+        if set(scores) != manual or any(rows[k].keys() != scores[k].keys() for k in manual):
+            raise ValueError("Window scores must cover the same manual recordings and variants")
     refs = {Path(w).name: a for _, w, a in fp.manual._collect_labeled_wav_files("inputs")}
     fitted = {p.stem for p in manual_training()}
     subsets = {}
@@ -106,8 +109,9 @@ def summarize(full, regions, output):
         scores = rows[group, name]
         for cohort in subgroups(name, fitted, *fp.references(refs[name])):
             subsets[cohort, name] = scores
-            if cohort in ("transition", "unseen-transition"):
-                subsets[cohort + "-windows", name] = windows[group, name]
+            kind = cohort.removeprefix("unseen-")
+            if kind in windows:
+                subsets[cohort + "-windows", name] = windows[kind][group, name]
         if not name.startswith("0336-Vian"):
             subsets["manual-without-0336", name] = scores
     extra = io.StringIO()

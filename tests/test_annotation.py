@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from pcg import annotation as an
-from pcg.annotation import NOISY, S1, S2, Span
+from pcg.annotation import NO_HEARTBEAT, NOISY, S1, S2, Span
 
 DUR = 100.0
 
@@ -92,25 +92,46 @@ def test_replace_region_keeps_outside_and_trims_noisy():
     assert kinds(spans) == [(S2, 0.95, 1.05), (S2, 2.0, 2.1), (S1, 5.0, 5.1)]
 
 
+def test_paint_and_resize_missing_audio_across_noise():
+    spans = an.paint_noisy((), 1, 6, DUR)
+    spans = an.paint_region(spans, NO_HEARTBEAT, 4, 2, DUR)
+    spans = an.paint_region(spans, NO_HEARTBEAT, 4, 5, DUR)
+    assert kinds(spans) == [(NOISY, 1, 2), (NO_HEARTBEAT, 2, 5), (NOISY, 5, 6)]
+    spans = an.resize_region(spans, spans[1], 1, 5, DUR)
+    spans = an.paint_noisy(spans, 4, 5, DUR)
+    assert kinds(spans) == [(NO_HEARTBEAT, 1, 4), (NOISY, 4, 6)]
+    ann = an.Annotation("abc", DUR, "test.wav", spans)
+    assert an.from_json(an.to_json(ann)) == ann
+
+
+def test_missing_audio_breaks_bpm_but_counts_extra_detections():
+    spans = (Span(S1, 0, .1), Span(NOISY, .2, .4), Span(S1, 1, 1.1),
+             Span(NO_HEARTBEAT, 1.2, 1.4), Span(S1, 2, 2.1))
+    assert an.bpm_series(spans)[0].size == 0
+    assert an.derived_states(spans) == [(s.start, s.end, s.kind) for s in spans]
+    alg = (spans[0], Span(S2, .25, .35), spans[2], Span(S2, 1.25, 1.35), spans[4])
+    assert [(d.kind, d.start) for d in an.disagreements(spans, alg)] == [("extra", 1.25)]
+
+
 def test_random_edits_never_break_invariant():
     rng = random.Random(7)
     spans = ()
     for _ in range(2000):
-        op = rng.choice(["s1", "s2", "noisy", "del", "flip", "resize", "replace"])
+        op = rng.choice(["s1", "s2", *an.REGIONS, "del", "flip", "resize", "replace"])
         t = rng.uniform(0, DUR)
         if op in ("s1", "s2"):
             spans = an.place_sound(spans, S1 if op == "s1" else S2, t, rng.uniform(0.01, 0.3), DUR)
-        elif op == "noisy":
-            spans = an.paint_noisy(spans, t, t + rng.uniform(-2, 2), DUR)
+        elif op in an.REGIONS:
+            spans = an.paint_region(spans, op, t, t + rng.uniform(-2, 2), DUR)
         elif op == "del" and spans:
             spans = an.delete(spans, rng.choice(spans))
         elif op == "flip":
             spans = an.flip_after(spans, t)
         elif op == "resize":
-            noisy = [s for s in spans if s.kind == NOISY]
-            if noisy:
-                s = rng.choice(noisy)
-                spans = an.resize_noisy(spans, s, s.start + rng.uniform(-1, 1), s.end + rng.uniform(-1, 1), DUR)
+            regions = [s for s in spans if s.kind in an.REGIONS]
+            if regions:
+                s = rng.choice(regions)
+                spans = an.resize_region(spans, s, s.start + rng.uniform(-1, 1), s.end + rng.uniform(-1, 1), DUR)
         elif op == "replace":
             algo = an.from_states(*zip(*[(x, x + 0.1, rng.choice(["S1", "S2"])) for x in sorted(rng.uniform(0, DUR) for _ in range(20))]))
             spans = an.replace_region(spans, t, t + 5, algo)

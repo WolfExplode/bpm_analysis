@@ -8,8 +8,9 @@ import pytest
 import pyqtgraph as pg
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
+from pcg import annotation as an
 from pcg.analysis import Library
-from pcg.app.state import Settings
+from pcg.app.state import AnnotationDoc, Settings
 from pcg.app.workspace import Workspace
 
 
@@ -60,6 +61,26 @@ def test_left_drag_scrubs_all_playheads_and_clamps_at_recording_edges(workspace,
     QtTest.QTest.mouseRelease(viewport, left, pos=pixel(lane, 1.4))
     assert ws.player.position == pytest.approx(1.4, abs=0.003)
     assert vb.viewRange() == view
+
+
+@pytest.mark.parametrize("key, kind", [(QtCore.Qt.Key.Key_N, an.NOISY), (QtCore.Qt.Key.Key_M, an.NO_HEARTBEAT)])
+def test_paint_annotation_uses_key_at_drag_start(workspace, key, kind):
+    ws = workspace
+    ws.doc = AnnotationDoc(an.Annotation("fp", 2, "test.wav"), None, draft=True)
+    lane = ws.lanes["signal"]
+    viewport = lane.widget.viewport()
+    left = QtCore.Qt.MouseButton.LeftButton
+    QtTest.QTest.keyPress(ws, key)
+    QtTest.QTest.mousePress(viewport, left, pos=pixel(lane, .5))
+    move_held(viewport, pixel(lane, 1), left)
+    QtTest.QTest.keyRelease(ws, key)
+    QtTest.QTest.mouseRelease(viewport, left, pos=pixel(lane, 1.5))
+    span, = ws.doc.spans
+    assert span.kind == kind
+    assert (span.start, span.end) == pytest.approx((.5, 1.5), abs=.003)
+    assert ws.paint_kind is None
+    ws.doc.undo()
+    assert ws.doc.spans == ()
 
 
 def test_middle_drag_pans_the_timeline(workspace):

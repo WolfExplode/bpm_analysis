@@ -15,7 +15,7 @@ pcg/
   engine/        the algorithm: PCG audio in, beats / states / BPM out (pure computation)
   recording.py   Recording identity (fingerprint of the decoded audio), audio loading, channels
   analysis.py    Analysis files: the saved result of one run, kept in the library folder
-  annotation.py  Annotations: hand-verified S1 / S2 / noisy spans (the ground truth)
+  annotation.py  Annotations: hand-verified S1 / S2 / noisy / no heartbeat audio spans (the ground truth)
   batch.py       run queue, BPM filename tags
   cli.py         python -m pcg analyze / inspect / export / rename
   app/           the desktop app: run screen + workspace
@@ -86,7 +86,9 @@ so a later endpoint cannot bridge renewed exertion just because BPM has fallen a
 | Left-drag on a plot / Middle-drag | scrub the playhead / pan the timeline |
 | 1 / 2 | place S1 / S2 at the playhead |
 | X or Del / F | delete / relabel S1↔S2 |
-| N + drag, drag a noisy edge | paint / resize a Noisy span |
+| N + drag | Noisy (gray) — a heartbeat may be present but noise obscures it |
+| M + drag | No heartbeat audio (purple) — e.g. the stethoscope lifted or audio cut out |
+| Drag either span’s edge in States | resize the span |
 | A | replace the loop region with the algorithm's output |
 | ] / [ | next / previous Defect or Disagreement |
 | Ctrl+Z / Ctrl+Shift+Z / Ctrl+S | undo / redo / save Annotation |
@@ -200,7 +202,9 @@ The [unified classifier follow-up](docs/benchmarks/local-s1.md) evaluates local 
 and acoustic templates on exercise, irregular rhythms and tempo changes.
 
 `benchmarking/run_benchmark.py` reports predicted S1s inside spans marked noisy, or
-in time no Annotation span covers, as unscored rather than as errors.
+in time no Annotation span covers, as unscored rather than as errors. An unmatched S1 in a
+**No heartbeat audio** span counts as an extra detection. Neither kind of span
+contributes an S1-to-S1 interval to the annotation BPM calculation.
 
 **Invariant gate** — `python benchmarking/state_invariants.py` (no ground truth needed; see
 [debug_helpers/README.md](debug_helpers/README.md)).

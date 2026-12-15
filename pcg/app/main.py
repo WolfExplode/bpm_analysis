@@ -32,7 +32,9 @@ HELP = """\
 <tr><td><b>1 / 2</b></td><td>place S1 / S2 at the playhead (replaces what it overlaps)</td></tr>
 <tr><td><b>X / Del</b></td><td>delete selected span (else the one under the playhead)</td></tr>
 <tr><td><b>F</b></td><td>relabel S1 ↔ S2</td></tr>
-<tr><td><b>N + drag</b></td><td>paint a Noisy span; drag a Noisy span's edge to resize it</td></tr>
+<tr><td><b>N + drag</b></td><td>Noisy (gray) — noise obscures any heartbeat that may be present</td></tr>
+<tr><td><b>M + drag</b></td><td>No heartbeat audio (purple) — e.g. lifted stethoscope or audio cut</td></tr>
+<tr><td><b>Drag an edge</b></td><td>resize either annotation in the States lane</td></tr>
 <tr><td><b>A</b></td><td>replace the loop region with the algorithm's output</td></tr>
 <tr><td><b>] / [</b></td><td>next / previous Defect or Disagreement (panel filter applies)</td></tr>
 <tr><td><b>Ctrl+Z / Ctrl+Shift+Z</b></td><td>undo / redo</td></tr>

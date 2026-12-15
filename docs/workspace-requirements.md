@@ -192,7 +192,7 @@ no parameter editor.
 
 ## 5. Annotation
 
-- Stores only **S1/S2 spans** and **Noisy spans**, never overlapping (enforced on every
+- Stores **S1/S2**, **Noisy** and **No heartbeat audio** spans, never overlapping (enforced on every
   edit). Systole/diastole are derived gaps; S1→S1 is a cycle with no audible S2.
 - Each span records its origin (algorithm / hand-placed) for display only.
 - JSON file `<stem>.annotation.json` next to the recording, containing the Recording
@@ -240,8 +240,9 @@ panel (BPM range, HRV, plausibility-gate result, algorithm used / switch reason)
 | Place S1 / S2 (nominal length) centered on playhead; replaces anything it overlaps | **1 / 2** |
 | Delete span (selected, else under playhead) | **X / Del** |
 | Relabel S1↔S2 | **F** |
-| Paint a Noisy span (removes sounds it covers) | **N** + drag |
-| Resize a Noisy span (S1/S2 are not resizable) | drag its edge |
+| Paint Noisy (noise may obscure heartbeats) | **N** + drag |
+| Paint No heartbeat audio (e.g. recording cut or stethoscope lifted) | **M** + drag |
+| Resize either kind of painted span (S1/S2 are not resizable) | drag its edge |
 | Replace the region with the algorithm's output | **A** on the shift+drag region |
 | Flip S1↔S2 right of playhead | button |
 | Undo / redo / save | **Ctrl+Z / Ctrl+Shift+Z / Ctrl+S** |

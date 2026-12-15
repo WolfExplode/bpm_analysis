@@ -58,11 +58,11 @@ def frame_seeds(peaks, sr, probs):
     return p[frames], adjacent(p), adjacent(second)
 
 
-def frame_pairs(first, raw, sr, probs):
+def frame_pairs(first, raw, sr, probs, *, after=0.065, before=0.0):
     """Associate the strongest frame-supported S2 in each decoded cycle."""
     s2 = fm.peak_features(raw / sr, probs)[:, 1]
-    left = raw.searchsorted(first + 0.065 * sr)
-    right = raw.searchsorted(np.minimum(first + 0.45 * sr, np.r_[first[1:], np.inf]))
+    left = raw.searchsorted(first + after * sr)
+    right = raw.searchsorted(np.minimum(first + 0.45 * sr, np.r_[first[1:] - before * sr, np.inf]))
     pairs = []
     for start, a, b in zip(first, left, right):
         if b > a:
@@ -179,7 +179,7 @@ def evaluate(job, detector=detect, region_selector=None):
     return group, path.stem, results
 
 
-def benchmark(variants, detector, description, region_selector=None):
+def benchmark(variants, detector, description, region_selector=None, *, irregular_selector=None):
     from functools import partial
 
     parser = argparse.ArgumentParser(description=description)
@@ -188,13 +188,17 @@ def benchmark(variants, detector, description, region_selector=None):
     parser.add_argument("--groups", nargs="+")
     parser.add_argument("--workers", type=int, default=12)
     parser.add_argument("--audio", action="store_true")
+    regions = parser.add_mutually_exclusive_group()
     if region_selector:
-        parser.add_argument("--transitions", action="store_true", help="Only score manual tempo change windows")
+        regions.add_argument("--transitions", action="store_const", dest="region", const=region_selector,
+                             help="Only score manual tempo change windows")
+    if irregular_selector:
+        regions.add_argument("--irregular", action="store_const", dest="region", const=irregular_selector,
+                             help="Only score manual irregular intervals")
     args = parser.parse_args()
-    if region_selector and args.transitions:
+    region_selector = getattr(args, "region", None)
+    if region_selector:
         args.groups = ["manual"]
-    else:
-        region_selector = None
     refs = {Path(wav).name: ann for _, wav, ann in manual._collect_labeled_wav_files("inputs")}
     audio = {(g, w.name): w for g, w, _ in recordings() if g != "fit"} if args.audio else {}
     jobs = []

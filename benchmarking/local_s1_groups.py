@@ -29,6 +29,19 @@ def transition_windows(labels, windows):
     return regions
 
 
+def irregular_windows(labels, windows):
+    """Both RR intervals of each qualifying change in an irregular span."""
+    regions = []
+    for start, end in windows:
+        beats = labels[(labels >= start) & (labels <= end)]
+        if len(beats) < 17:
+            continue
+        changes = np.flatnonzero(abs(np.diff(np.log(np.diff(beats)))) > np.log(1.25))
+        if len(changes) >= 3:
+            regions.extend((beats[i], beats[i + 2]) for i in changes)
+    return regions
+
+
 def subgroups(name, fitted, labels, windows):
     """Group whole files. Never use these groups as model inputs."""
     split = "training" if name in fitted else "unseen"
@@ -36,12 +49,8 @@ def subgroups(name, fitted, labels, windows):
     groups = set()
     if re.search("exercise|bike|workout|jogging|運動|运动", name, re.I):
         groups.add("exercise")
-    for start, end in windows:
-        rr = np.diff(labels[(labels >= start) & (labels <= end)])
-        if len(rr) < 16:
-            continue
-        if (abs(np.diff(np.log(rr))) > np.log(1.25)).sum() >= 3:
-            groups.add("irregular")
+    if irregular_windows(labels, windows):
+        groups.add("irregular")
     if transition_windows(labels, windows):
         groups.add("transition")
     for group in sorted(groups):

@@ -35,6 +35,7 @@ from .theme import TraceMeta, qcolor
 from .video_window import VideoWindow
 from .widgets import LEGEND_WIDTH, KeyButton, LaneLegend, LegendEntry, StageChip
 
+PAINT_KEYS = {QtCore.Qt.Key.Key_N: an.NOISY, QtCore.Qt.Key.Key_M: an.NO_HEARTBEAT}
 STATES_DEFAULT_HEIGHT = 130  # px, until the user drags a handle; the other lanes share the rest
 LANE_ORDER = ["states", "signal", "bpm", "intervals", "scores", "hrv", "contractility", "spectrogram"]
 LANE_TITLES = {  # lane -> (title, unit)
@@ -157,15 +158,15 @@ class LaneViewBox(pg.ViewBox):
                 self._drag_mode, self._drag_ref = "gain", index
             elif self.lane == "bpm" and self.ws.recovery_editor.hit(ev.buttonDownScenePos()) is not None:
                 self._drag_mode, self._drag_ref = "recovery", self.ws.recovery_editor.hit(ev.buttonDownScenePos())
-            elif self.ws.n_held:
-                self._drag_mode, self._drag_ref = "noisy", x0
+            elif self.ws.paint_kind is not None:
+                self._drag_mode, self._drag_ref = "paint", (self.ws.paint_kind, x0)
             elif self.ws.region_edge_at(self, x0) is not None:
                 side = self.ws.region_edge_at(self, x0)
                 a, b = self.ws.region
                 edge, fixed = (a, b) if side == "start" else (b, a)
                 self._drag_mode, self._drag_ref = "region_resize", (side, fixed, x0 - edge)
             else:
-                edge = self.ws.noisy_edge_at(self, x0, y0) if self.lane == "states" else None
+                edge = self.ws.region_annotation_edge_at(self, x0, y0) if self.lane == "states" else None
                 if edge:
                     self._drag_mode, self._drag_ref = "resize", edge
                 else:
@@ -183,12 +184,13 @@ class LaneViewBox(pg.ViewBox):
         elif self._drag_mode == "recovery":
             self.ws.recovery_editor.select(self._drag_ref)
             self.ws.recovery_editor.move(self._drag_ref, x)
-        elif self._drag_mode == "noisy":
-            self.ws.preview_noisy((self._drag_ref, x), final=ev.isFinish())
+        elif self._drag_mode == "paint":
+            kind, start = self._drag_ref
+            self.ws.preview_region(kind, (start, x), final=ev.isFinish())
         elif self._drag_mode == "resize":
             span, side = self._drag_ref
             a, b = (x, span.end) if side == "start" else (span.start, x)
-            self.ws.preview_noisy((a, b), final=ev.isFinish(), replacing=span)
+            self.ws.preview_region(span.kind, (a, b), final=ev.isFinish(), replacing=span)
         elif self._drag_mode == "scrub":
             self.ws.seek(x)
         if ev.isFinish():
@@ -295,7 +297,7 @@ class Workspace(QtWidgets.QWidget):
         self.disagreements: List[an.Disagreement] = []
         self.selected: Optional[an.Span] = None
         self.region: Optional[Tuple[float, float]] = None
-        self.n_held = False
+        self.paint_kind: Optional[str] = None
         self.player = Player()
         self._original_envelope: Optional[Trace] = None
         self.worker = AnalyzeWorker(self)
@@ -806,15 +808,21 @@ class Workspace(QtWidgets.QWidget):
             elif t == QtCore.QEvent.Type.Leave:
                 self._bpm_readout.hide()
                 self.recovery_editor.hover_label.hide()
-        if t in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease) and ev.key() == QtCore.Qt.Key.Key_N:
-            if not ev.isAutoRepeat() and self.isVisible() and (not editing_metadata or t == QtCore.QEvent.Type.KeyRelease):
-                self.n_held = t == QtCore.QEvent.Type.KeyPress
+        if t in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease) and ev.key() in PAINT_KEYS:
+            if not ev.isAutoRepeat():
+                kind = PAINT_KEYS[ev.key()]
+                if t == QtCore.QEvent.Type.KeyRelease:
+                    if self.paint_kind == kind:
+                        self.paint_kind = None
+                elif self.isVisible() and not editing_metadata:
+                    self.paint_kind = kind
         elif t == QtCore.QEvent.Type.ApplicationDeactivate:
             self.recovery_editor.hover_label.hide()
-            self.n_held = False
+            self.paint_kind = None
             self._bpm_held = False
             self._bpm_readout.hide()
         elif t == QtCore.QEvent.Type.Hide and obj in (self, viewport):
+            self.paint_kind = None
             self.recovery_editor.hover_label.hide()
             self._bpm_held = False
             self._bpm_readout.hide()
@@ -1660,29 +1668,31 @@ class Workspace(QtWidgets.QWidget):
         if final:
             self.player.set_loop(region)
 
-    def preview_noisy(self, region: Tuple[float, float], final: bool, replacing: Optional[an.Span] = None) -> None:
+    def preview_region(self, kind: str, region: Tuple[float, float], final: bool,
+                       replacing: Optional[an.Span] = None) -> None:
         lane = self.lanes["states"]
         a, b = sorted(region)
         if not final:
-            self._set_internal(lane, "_noisy_preview", SpanRowsItem([
-                SpanRow(np.array([a]), np.array([b]), [qcolor(theme.NOISE, 140)], np.array([0]), *ROW_ANN)]))
+            color = theme.NO_HEARTBEAT if kind == an.NO_HEARTBEAT else theme.NOISE
+            self._set_internal(lane, "_region_preview", SpanRowsItem([
+                SpanRow(np.array([a]), np.array([b]), [qcolor(color, 140)], np.array([0]), *ROW_ANN)]))
             return
-        self._set_internal(lane, "_noisy_preview", None)
+        self._set_internal(lane, "_region_preview", None)
         if self.doc is None:
             return
-        dur = self.analysis.duration_sec
+        dur = self.doc.ann.duration_sec
         if replacing is not None:
-            self.doc.apply(lambda s: an.resize_noisy(s, replacing, a, b, dur))
+            self.doc.apply(lambda s: an.resize_region(s, replacing, a, b, dur))
         else:
-            self.doc.apply(lambda s: an.paint_noisy(s, a, b, dur))
+            self.doc.apply(lambda s: an.paint_region(s, kind, a, b, dur))
 
-    def noisy_edge_at(self, vb: pg.ViewBox, x: float, y: float) -> Optional[Tuple[an.Span, str]]:
+    def region_annotation_edge_at(self, vb: pg.ViewBox, x: float, y: float) -> Optional[Tuple[an.Span, str]]:
         if self.doc is None or not (ROW_ANN[0] <= y <= ROW_ANN[1]):
             return None
         px = self._sec_per_px(vb)
         best = None
         for s in self.doc.spans:
-            if s.kind != an.NOISY or s.end < x - 10 * px or s.start > x + 10 * px:
+            if s.kind not in an.REGIONS or s.end < x - 10 * px or s.start > x + 10 * px:
                 continue
             for side, t in (("start", s.start), ("end", s.end)):
                 d = abs(t - x) / px
@@ -1777,7 +1787,8 @@ class Workspace(QtWidgets.QWidget):
             if ROW_ANN[0] <= y <= ROW_ANN[1] and self.doc is not None:
                 sp = an.span_at(self.doc.spans, x)
                 if sp is not None:
-                    return f"{sp.kind} {sp.start:.3f}–{sp.end:.3f}s ({sp.origin}{', clipped' if sp.clipped else ''})"
+                    label = "No heartbeat audio" if sp.kind == an.NO_HEARTBEAT else sp.kind
+                    return f"{label} {sp.start:.3f}–{sp.end:.3f}s ({sp.origin}{', clipped' if sp.clipped else ''})"
             if ROW_DIS[0] - 0.05 <= y <= ROW_DIS[1] + 0.05:
                 d = [x_ for x_ in self.disagreements if x_.start - spp * 3 <= x <= x_.end + spp * 3]
                 return "\n".join(f"{x_.kind}: {x_.message}" for x_ in d[:5])

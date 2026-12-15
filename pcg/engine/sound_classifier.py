@@ -142,7 +142,7 @@ def _combine_phase_scores(times, spectra, probabilities, scores):
     return scores + weight * (phase - scores)
 
 
-def _decode_cycles(times, scores):
+def _decode_cycles(times, scores, *, interval_cost=None):
     """Find the highest scoring beat sequence with a soft cost for changes in RR."""
     n = len(times)
     # Each edge represents a beat preceded by one of the last 12 candidates.
@@ -151,6 +151,10 @@ def _decode_cycles(times, scores):
     previous = np.maximum(0, predecessors)
     intervals = times[:, None] - times[previous]
     valid = (predecessors >= 0) & (intervals >= 0.18) & (intervals <= 2.0)
+    # An optional duration cost applies to every edge, including the first pair.
+    evidence_by_edge = (scores + 1.0)[:, None]
+    if interval_cost is not None:
+        evidence_by_edge = evidence_by_edge - interval_cost(intervals)
     log_rr = np.log(np.maximum(0.001, intervals))
     edge_scores = np.full(intervals.shape, -np.inf)
     parent_edge = np.full(intervals.shape, -1, dtype=int)
@@ -169,7 +173,7 @@ def _decode_cycles(times, scores):
         best = continued.argmax(axis=1)
         value = continued[np.arange(len(offsets)), best]
         parent_edge[i] = np.where(value > start_score[j], best, -1)
-        edge_scores[i] = np.where(valid[i], np.maximum(value, start_score[j]) + evidence, -np.inf)
+        edge_scores[i] = np.where(valid[i], np.maximum(value, start_score[j]) + evidence_by_edge[i], -np.inf)
         edge = edge_scores[i].argmax()
         best_score = start_score[i]
         if edge_scores[i, edge] > best_score:

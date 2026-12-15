@@ -46,6 +46,7 @@ ON_ACCENT = "#0b1220"
 S1 = "#f08a64"
 S2 = "#4fc1d6"
 NOISE = "#8a929a"
+NO_HEARTBEAT = "#b694f6"
 ISSUE = "#e05fd0"
 METRIC = "#c7e36b"
 ANNOTATION = "#e6e8ea"
@@ -132,6 +133,8 @@ STATE_FILLS = {
 ANNOTATION_FILLS = {
     "S1|hand": S1, "S2|hand": S2, "noisy|hand": STATE_FILLS["noisy"],
     "S1|algorithm": blend(S1, SURFACE_0, 0.5), "S2|algorithm": blend(S2, SURFACE_0, 0.5),
+    "no_heartbeat|hand": blend(NO_HEARTBEAT, SURFACE_0, 0.7),
+    "no_heartbeat|algorithm": blend(NO_HEARTBEAT, SURFACE_0, 0.4),
     "noisy|algorithm": blend(NOISE, SURFACE_0, 0.35),
 }
 DISAGREEMENT_FILLS = {"missed": ISSUE, "swapped": blend(ISSUE, TEXT, 0.45), "extra": blend(ISSUE, SURFACE_0, 0.5)}

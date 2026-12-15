@@ -1,6 +1,6 @@
 """Annotations: the human-verified ground truth for one Recording.
 
-An Annotation stores only heart sounds (S1 / S2 spans) and Noisy spans, never
+An Annotation stores S1, S2, Noisy and No heartbeat audio spans, never
 overlapping. Systole and diastole are the gaps between sounds; an S1 followed by
 another S1 is a cycle whose S2 was inaudible. Once saved it is trusted in full
 and frozen — re-analysis never changes it.
@@ -24,8 +24,10 @@ import numpy as np
 S1 = "S1"
 S2 = "S2"
 NOISY = "noisy"
+NO_HEARTBEAT = "no_heartbeat"
 SOUNDS = (S1, S2)
-KINDS = (S1, S2, NOISY)
+REGIONS = (NOISY, NO_HEARTBEAT)
+KINDS = SOUNDS + REGIONS
 
 ORIGIN_ALGORITHM = "algorithm"
 ORIGIN_HAND = "hand"
@@ -87,12 +89,12 @@ def validate(spans: Sequence[Span]) -> None:
 
 
 def _normalize(spans: Iterable[Span]) -> Spans:
-    """Sort, drop slivers, merge touching/overlapping Noisy spans, and check the invariant."""
+    """Sort, drop slivers, merge adjacent regions of the same kind, and check the invariant."""
     out: List[Span] = []
     for s in sorted(spans, key=lambda s: (s.start, s.end)):
         if s.end - s.start < _MIN_SPAN:
             continue
-        if out and s.kind == NOISY and out[-1].kind == NOISY and s.start <= out[-1].end + _EPS:
+        if out and s.kind in REGIONS and out[-1].kind == s.kind and s.start <= out[-1].end + _EPS:
             last = out[-1]
             out[-1] = replace(last, end=max(last.end, s.end), origin=ORIGIN_HAND)
             continue
@@ -102,8 +104,8 @@ def _normalize(spans: Iterable[Span]) -> Spans:
     return result
 
 
-def _cut_noisy(span: Span, a: float, b: float) -> List[Span]:
-    """What remains of a Noisy span after removing [a, b]."""
+def _cut_region(span: Span, a: float, b: float) -> List[Span]:
+    """What remains of a region after removing [a, b]."""
     parts = []
     if span.start < a - _EPS:
         parts.append(replace(span, end=min(span.end, a)))
@@ -129,28 +131,42 @@ def place_sound(spans: Spans, kind: str, center: float, length: float, duration:
     for s in spans:
         if not s.overlaps(a, b):
             kept.append(s)
-        elif s.kind == NOISY:
-            kept.extend(_cut_noisy(s, a, b))
+        elif s.kind in REGIONS:
+            kept.extend(_cut_region(s, a, b))
     kept.append(Span(kind, a, b, origin))
     return _normalize(kept)
 
 
 def paint_noisy(spans: Spans, a: float, b: float, duration: float) -> Spans:
-    """Mark [a, b] Noisy; sounds it touches are removed, Noisy spans it touches merge."""
+    return paint_region(spans, NOISY, a, b, duration)
+
+
+def paint_region(spans: Spans, kind: str, a: float, b: float, duration: float) -> Spans:
+    """Replace overlapping sounds and only the painted part of a different region."""
+    if kind not in REGIONS:
+        raise ValueError(kind)
     a, b = max(0.0, min(a, b)), min(duration, max(a, b))
     if b - a < _MIN_SPAN:
         return spans
-    kept = [s for s in spans if not (s.kind in SOUNDS and s.overlaps(a, b))]
-    kept.append(Span(NOISY, a, b, ORIGIN_HAND))
+    kept: List[Span] = []
+    for s in spans:
+        if s.kind == kind or not s.overlaps(a, b):
+            kept.append(s)
+        elif s.kind in REGIONS:
+            kept.extend(_cut_region(s, a, b))
+    kept.append(Span(kind, a, b, ORIGIN_HAND))
     return _normalize(kept)
 
 
 def resize_noisy(spans: Spans, span: Span, start: float, end: float, duration: float) -> Spans:
-    """Move a Noisy span's edges (S1/S2 spans are not resizable)."""
-    if span.kind != NOISY or span not in spans:
+    return resize_region(spans, span, start, end, duration) if span.kind == NOISY else spans
+
+
+def resize_region(spans: Spans, span: Span, start: float, end: float, duration: float) -> Spans:
+    if span.kind not in REGIONS or span not in spans:
         return spans
     rest = tuple(s for s in spans if s != span)
-    return paint_noisy(rest, start, end, duration)
+    return paint_region(rest, span.kind, start, end, duration)
 
 
 def delete(spans: Spans, span: Span) -> Spans:
@@ -158,9 +174,9 @@ def delete(spans: Spans, span: Span) -> Spans:
 
 
 def span_at(spans: Spans, t: float) -> Optional[Span]:
-    """The span covering t (sounds before Noisy when both touch t)."""
+    """The span covering t (sounds before regions when both touch t)."""
     hits = [s for s in spans if s.start - _EPS <= t <= s.end + _EPS]
-    hits.sort(key=lambda s: (s.kind == NOISY, abs(s.center - t)))
+    hits.sort(key=lambda s: (s.kind in REGIONS, abs(s.center - t)))
     return hits[0] if hits else None
 
 
@@ -236,14 +252,14 @@ def from_spans(rows: Iterable[Tuple[float, float, str, str]], clips: Optional[Li
 
 def replace_region(spans: Spans, a: float, b: float, algorithm: Spans) -> Spans:
     """Overwrite [a, b] with the algorithm's sounds. Spans crossing the edges: sounds go,
-    Noisy spans are trimmed; algorithm sounds crossing the edges are left out."""
+    regions are trimmed; algorithm sounds crossing the edges are left out."""
     a, b = min(a, b), max(a, b)
     kept: List[Span] = []
     for s in spans:
         if not s.overlaps(a, b):
             kept.append(s)
-        elif s.kind == NOISY:
-            kept.extend(_cut_noisy(s, a, b))
+        elif s.kind in REGIONS:
+            kept.extend(_cut_region(s, a, b))
     kept.extend(s for s in algorithm if s.kind in SOUNDS and s.start >= a - _EPS and s.end <= b + _EPS)
     return _normalize(kept)
 
@@ -279,9 +295,9 @@ def replace_selection(spans: Spans, a: float, b: float, sounds: Spans) -> Spans:
 
 
 def derived_states(spans: Spans) -> List[Tuple[float, float, str]]:
-    """The full state sequence: sounds and Noisy spans plus the gaps between sounds —
+    """The full state sequence: sounds and regions plus the gaps between sounds —
     S1 -> S2 is systole, S2 -> S1 diastole, S1 -> S1 a cycle with no audible S2 ("cycle").
-    Gaps next to a Noisy span (or another kind of transition) are left unlabelled."""
+    Gaps next to a region (or another kind of transition) are left unlabelled."""
     gap_name = {(S1, S2): "systole", (S2, S1): "diastole", (S1, S1): "cycle"}
     out: List[Tuple[float, float, str]] = []
     for i, s in enumerate(spans):
@@ -300,16 +316,16 @@ def derived_states(spans: Spans) -> List[Tuple[float, float, str]]:
 
 def bpm_series(spans: Spans, min_bpm: float = 25.0, max_bpm: float = 260.0) -> Tuple[np.ndarray, np.ndarray]:
     """Instantaneous BPM from consecutive S1 centres (time = interval midpoint).
-    Intervals that touch a Noisy span are excluded."""
+    Intervals crossing noisy or missing heartbeat audio are excluded."""
     s1 = np.array([s.center for s in spans if s.kind == S1])
     if len(s1) < 2:
         return np.array([]), np.array([])
-    noisy = [(s.start, s.end) for s in spans if s.kind == NOISY]
+    regions = [(s.start, s.end) for s in spans if s.kind in REGIONS]
     a, b = s1[:-1], s1[1:]
     keep = np.ones(len(a), dtype=bool)
-    if noisy:
-        ns = np.array(noisy)
-        # interval [a, b] touches noisy [c, d] iff c < b and a < d
+    if regions:
+        ns = np.array(regions)
+        # interval [a, b] touches region [c, d] iff c < b and a < d
         first_end_after = np.searchsorted(ns[:, 1], a, side="right")
         has = first_end_after < len(ns)
         keep &= ~(has & (ns[np.minimum(first_end_after, len(ns) - 1), 0] < b))
@@ -358,6 +374,7 @@ def disagreements(annotation: Spans, algorithm: Spans) -> List[Disagreement]:
     it runs on every edit, over thousands of spans."""
     ann = [s for s in annotation if s.kind in SOUNDS]
     alg = [s for s in algorithm if s.kind in SOUNDS]
+    # Only noise is uncertain. Missing heartbeat audio is a confirmed negative.
     noisy = [s for s in annotation if s.kind == NOISY]
     a_start = np.array([s.start for s in ann], dtype=np.float64)
     a_end = np.array([s.end for s in ann], dtype=np.float64)
