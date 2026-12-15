@@ -37,7 +37,7 @@ def _imports(path):
 
 
 def test_engine_imports_only_engine_and_third_party():
-    root_modules = {f[:-3] for f in os.listdir(ROOT) if f.endswith(".py")} | {"pcg", "benchmarking", "debug_helpers", "references", "springer_hsmm"}
+    root_modules = {f[:-3] for f in os.listdir(ROOT) if f.endswith(".py")} | {"pcg", "benchmarking", "tools", "training", "research", "references", "springer_hsmm"}
     violations = []
     for path in _engine_files():
         name = os.path.basename(path)

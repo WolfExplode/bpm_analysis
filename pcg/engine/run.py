@@ -3,7 +3,7 @@
 `run_analysis` is the single entry point. It is pure computation: it reads the WAV
 it is given and nothing else — no plots, reports, output directories, output
 toggles, GUI, or console configuration. Anything that renders or saves results
-(pcg.analysis, the app, debug_helpers, benchmarking) sits on top of it:
+(pcg.analysis, the app, tools, benchmarking) sits on top of it:
 
 - intermediate passes are exposed through `on_stage(name, data)` so a caller can
   render them at the moment they exist (see STAGE_* below);
@@ -59,7 +59,7 @@ StageCallback = Callable[[str, Dict[str, Any]], None]
 class EngineResult:
     """Everything one analysis produced. `metrics` is None when fewer than 2 S1 peaks were found."""
 
-    peaks: np.ndarray  # final S1 peaks (Pass 3, or Pass 4 when enabled), sample indices
+    peaks: np.ndarray  # final S1 peaks (Pass 3), sample indices
     all_raw_peaks: np.ndarray
     analysis_data: Dict[str, Any]
     metrics: Optional[Dict[str, Any]]
@@ -398,7 +398,7 @@ def run_analysis(
 
     # Pass 2 metrics are optional: callers want them for pass 2 output / as the
     # prior curve on the final plot; when computed they also let the final pass
-    # reuse them if Pass 3/4 left the peaks unchanged.
+    # reuse them if Pass 3 left the peaks unchanged.
     if compute_pass2_metrics and len(s1_peaks) >= 2:
         _ui("Pass 2: computing heart rate metrics...")
         metrics_pass2 = _calculate_metrics_from_peaks(s1_peaks, sample_rate, params)
@@ -418,17 +418,8 @@ def run_analysis(
         algorithm_envelope, sample_rate, params, wav_file_path,
     )
 
-    # Pass 4: holistic Viterbi decoder (guarded by config; off by default).
-    peaks_after_pass4 = peaks_after_pass3
-    if param(params, "enable_pass4"):
-        from .viterbi import run_pass4_viterbi
-        _ui("Pass 4: Viterbi holistic decode...")
-        peaks_after_pass4, analysis_data = run_pass4_viterbi(
-            peaks_after_pass3, analysis_data, algorithm_envelope, sample_rate, params,
-        )
-
     metrics = None
-    if len(peaks_after_pass4) < 2:
+    if len(peaks_after_pass3) < 2:
         bpm_failure_report = {
             "failed": True,
             "reasons": ["fewer than 2 S1 peaks detected"],
@@ -437,14 +428,14 @@ def run_analysis(
     else:
         reuse_pass2_metrics = (
             metrics_pass2 is not None
-            and len(peaks_after_pass4) == len(s1_peaks)
-            and np.array_equal(np.asarray(peaks_after_pass4), np.asarray(s1_peaks))
+            and len(peaks_after_pass3) == len(s1_peaks)
+            and np.array_equal(np.asarray(peaks_after_pass3), np.asarray(s1_peaks))
         )
         if reuse_pass2_metrics:
-            # Shallow copy so Pass 3/4 BPM overrides do not mutate metrics_pass2 in place.
+            # Shallow copy so Pass 3 BPM overrides do not mutate metrics_pass2 in place.
             metrics = dict(metrics_pass2)
         else:
-            metrics = _calculate_metrics_from_peaks(peaks_after_pass4, sample_rate, params)
+            metrics = _calculate_metrics_from_peaks(peaks_after_pass3, sample_rate, params)
 
         _apply_pass3_state_timeline_bpm(metrics, analysis_data, sample_rate, params)
 
@@ -478,7 +469,7 @@ def run_analysis(
     defects = find_defects(analysis_data, sample_rate, duration_sec, bpm_failure_report)
 
     return EngineResult(
-        peaks=peaks_after_pass4,
+        peaks=peaks_after_pass3,
         all_raw_peaks=all_raw_peaks,
         analysis_data=analysis_data,
         metrics=metrics,

@@ -3,7 +3,7 @@
 A small dilated convolutional network labels every 10 ms frame as S1, S2 or neither,
 from a log spectrogram of the 25-295 Hz band. It gives the S1 classifier evidence from
 how each candidate sounds, which the envelope alone does not carry. Weights are trained by
-benchmarking/train_frame_model.py (PyTorch) and stored as plain arrays; inference here is
+training/train_frame_model.py (PyTorch) and stored as plain arrays; inference here is
 NumPy only.
 """
 

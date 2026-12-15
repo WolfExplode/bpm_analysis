@@ -100,8 +100,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     tasks = [*pascal(args.root / "pascal-chs-2011"), *challenge(args.root / "physionet-challenge-2016")]
     if args.phase:
-        from ..train_phase_model import split_recordings
-        _, held_out = split_recordings(args.root / "circor-digiscope-1.0.3/training_data")
+        _, held_out = circor.split_recordings(args.root / "circor-digiscope-1.0.3/training_data")
         tasks.extend(("circor", Path(wav), Path(tsv)) for wav, tsv in held_out)
     with multiprocessing.Pool(args.workers, initializer=logging.disable, initargs=(logging.WARNING,)) as pool:
         for row in pool.imap(partial(score, phase=args.phase), tasks, chunksize=4):

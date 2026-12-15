@@ -6,7 +6,7 @@ without manual work.
 
 ## Labels
 
-[ephnogram_frames.py](../../benchmarking/ephnogram_frames.py) reuses the ECG reference
+[ephnogram_frames.py](../../training/ephnogram_frames.py) reuses the ECG reference
 of `benchmarking/adapters/hr_band.py`. For each 30 s window it finds R-peaks, then the
 window's S1 and S2 lags after R from the R-aligned PCG envelope template.
 

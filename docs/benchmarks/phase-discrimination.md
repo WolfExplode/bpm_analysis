@@ -49,7 +49,7 @@ while 0830-Fast-Heart-Bike improved from 91 to 45.
 
 Run from the repository root with the PCG library in the adjacent research repository.
 
-    python -m benchmarking.train_phase_model --output outputs/phase_check.npz
+    python -m training.train_phase_model --output outputs/phase_check.npz
     python -m benchmarking.adapters.pcg_library --phase > outputs/phase_comparison.jsonl
 
 The trainer uses the first 1,000 sorted CirCor recordings after a seed-0 shuffle.

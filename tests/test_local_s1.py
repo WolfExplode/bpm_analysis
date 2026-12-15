@@ -1,7 +1,7 @@
 import numpy as np
 
-from benchmarking.local_s1 import adaptive_features, change_weights
-from benchmarking.local_s1_groups import subgroups
+from research.local_s1 import adaptive_features, change_weights
+from research.local_s1_groups import subgroups
 
 
 def test_local_features_ignore_seeds_and_keep_schema_without_anchors():

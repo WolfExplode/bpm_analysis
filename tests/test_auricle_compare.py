@@ -1,7 +1,7 @@
 import numpy as np
 
-from benchmarking.auricle_diagnostics import diagnostics, evidence
-from benchmarking.auricle_motion import audio_features
+from research.auricle_diagnostics import diagnostics, evidence
+from research.auricle_motion import audio_features
 
 
 def test_miss_stages_use_decoder_bonus_and_centering():

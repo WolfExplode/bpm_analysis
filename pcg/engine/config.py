@@ -2,7 +2,6 @@
 # Default parameters for the analysis engine (pcg/engine). The only place parameters are tuned;
 # the app has no parameter editor. The start offset can be set per recording.
 # Values are tuned for typical PCG recordings from consumer hardware.
-# See Documentation.md "Parameter Tuning Rationale" for reasoning behind specific values.
 
 import logging
 
@@ -15,7 +14,6 @@ DEFAULT_PARAMS = {
     # 1. General & Preprocessing Settings
     # Controls the initial loading and filtering of the audio.
     # =================================================================================
-    "downsample_factor": 300,     # Factor to reduce sample rate. Higher = faster processing, less detail.
     "analysis_start_sec": 0.0,    # Discard this many seconds from the start of the recording before any processing (e.g. skip a noisy lead-in). 0 = use the full file.
 
     # Main preprocessing: target sample rate and bandpass (single wide band before envelope); typical PCG range for S1/S2.
@@ -69,20 +67,13 @@ DEFAULT_PARAMS = {
     "peak_refine_super_gaussian_n": 5,   # Super-Gaussian exponent (flat top); higher = more flat top.
 
     # =================================================================================
-    # 3. Noise Estimation & Rejection
-    # Rules for calculating the dynamic noise floor and vetoing noisy peaks.
+    # 3. Noise estimation
+    # Rules for calculating the dynamic noise floor.
     # =================================================================================
-    # --- 3.1. Dynamic Noise Floor ---
     "noise_floor_quantile": 0.25,        # Quantile of troughs used to calculate the noise floor. lower = more sensitive to noise.
     "noise_window_sec": 2.5,               # I Adjusted This✔ Rolling window in seconds. smaller means more sensitive to noise.
     "trough_rejection_multiplier": 6.0, # I Adjusted This✔ A trough N-times higher than the draft noise floor is rejected.
     # I wanted to keep this value high to be conservative
-
-    # --- 3.2. Peak Noise Vetoing ---
-    "noise_confidence_threshold": 0.6,  # A peak is rejected if its calculated "noise confidence" exceeds this.
-    "trough_veto_multiplier": 2.1,      # Vetoes a small peak if the next peak is N-times larger.
-    "trough_noise_multiplier": 3.0,     # Marks a peak as noisy if its preceding trough is N-times the noise floor.
-    "strong_peak_override_ratio": 6.0,  # A peak N-times the noise floor will bypass noise-rejection rules.
 
     # =================================================================================
     # 4. S1/S2 Pairing & Confidence Engine
@@ -114,16 +105,11 @@ DEFAULT_PARAMS = {
     "noise_prominence_threshold": 0.35,   # Peaks below this ratio are "suspect noise"
     "enable_lookahead_skipping": True,    # Enable/disable lookahead skipping
 
-    # --- 4.3. Physiology-Based Confidence Adjustment ---
+    # --- 4.2. Physiology-Based Confidence Adjustment ---
     "stability_history_window": 20,         # Number of recent beats used to determine rhythm stability.
     "stability_confidence_floor": 0.7,      # I Adjusted This✔ At 0% pairing success, confidence is multiplied by this.
     "stability_confidence_ceiling": 1.3,    # I Adjusted This✔ At 100% pairing success, confidence is multiplied by this (e.g., a 10% boost).
     "recovery_phase_stability_floor": 0.90,  # Disable stability penalty during recovery (0% pairing → factor = 1.0)
-    "s1_s2_boost_ratio": 1.2,               # S1 strength must be > (S2 strength * this value) to get a confidence boost.
-    "boost_amount_min": 0.10,               # Additive confidence boost for a "good" pair in an unstable section.
-    "boost_amount_max": 0.35,               # Additive confidence boost for a "good" pair in a stable section.
-    "penalty_amount_min": 0.10,             # Subtractive confidence penalty for a "bad" pair in a stable section.
-    "penalty_amount_max": 0.30,             # Subtractive confidence penalty for a "bad" pair in an unstable section.
     "forward_look_drop_threshold": 0.4,     # If next peak < 60% of S2, it's suspicious
     "forward_look_max_penalty": 0.4,        # Max penalty for this scenario
     "pairing_rr_penalty_max": 0.25,         # Multiplicative penalty for RR mismatch vs 60/BPM when evaluating an S1→S2 (systole) pair.
@@ -151,7 +137,7 @@ DEFAULT_PARAMS = {
     # Mirrors lone_s1_min_prominence_ratio; kept separate so paired and lone guardrails can diverge if needed.
     "paired_s1_min_prominence_ratio": 0.4,
 
-    # --- 4.4. V-Shaped Interval: boost near expected, penalty outside ---
+    # --- 4.3. V-Shaped Interval: boost near expected, penalty outside ---
     # Linear boost from 0 at expected±zero_crossing to max at expected; linear penalty outside that band.
     "interval_v_penalty_max": 0.75,              # Max penalty (multiplicative) at ramp ends.
     "interval_v_boost_max": 0.6,                # Max boost at expected: confidence *= (1 + boost). 0 at zero-crossing boundaries.
@@ -173,14 +159,7 @@ DEFAULT_PARAMS = {
     "bpm_belief_learning_rate": 0.05,       # EMA weight for each new beat; lower = smoother but slower to track changes.
     "bpm_belief_max_change_per_beat": 3.0,  # Speed limiter: max BPM shift allowed per beat (scaled by interval length).
 
-    # --- 5.2. Beat-to-Beat Validation ---
-    "rr_interval_max_decrease_pct": 0.45, # A new R-R interval can't be more than 45% shorter than the previous one.
-    "rr_interval_max_increase_pct": 0.70, # A new R-R interval can't be more than 70% longer than the previous one.
-    "lone_s1_min_strength_ratio": 0.29,   # I Adjusted This✔ A Lone S1 candidate's strength must be at least this fraction of the previous S1's.
-    "lone_s1_forward_check_pct": 0.44,    # I Adjusted This✔ A Lone S1 is rejected if the next peak is too close, implying a BPM spike.
-    "lone_s1_forward_penalty_factor": 0.52,  # I Adjusted This✔ Multiplier applied when forward check suspects the peak is actually an S2.
-
-    # --- 5.3. Lone S1 Gradient Confidence Engine ---
+    # --- 5.2. Lone S1 Gradient Confidence Engine ---
     "lone_s1_confidence_threshold": 0.50, # Final combined score needed to be accepted as a Lone S1.
     "lone_s1_rhythm_weight": 0.65,         # The weight given to the rhythmic timing score (0.0 to 1.0).
     "lone_s1_amplitude_weight": 0.35,      # The weight given to the amplitude consistency score.
@@ -190,7 +169,7 @@ DEFAULT_PARAMS = {
     "lone_s1_min_prominence_ratio": 0.4,  # A Lone S1 below this fraction of the recent high-quality S1 baseline (top-20% of last ~20 S1s) is linearly penalised (full veto at 0). Tuned empirically.
 
     # =================================================================================
-    # 6. Pass 3 — Dense state timeline from Pass 2 (spectral S2 / Pass A–C / emissions removed; see pass3 archived logic.md)
+    # 6. Pass 3 — Dense state timeline from Pass 2
     # =================================================================================
 
     # --- 6.1 Noise repair (global modifier after the initial timeline exists) ---
@@ -199,9 +178,6 @@ DEFAULT_PARAMS = {
     "pass3_enable_noise_repair": True,
 
     # --- 6.1.1 Pass 3 phase decision ---
-    # Preserve the retired global-swap settings in saved parameter snapshots.
-    "pass3_global_phase_correct": True,
-    "pass3_global_phase_margin": 1.0,
     # The timing lens uses this ceiling to decide when gap durations are informative.
     "pass3_global_phase_bpm_ceiling": 125.0,
     "pass3_interval_phase_relabel": True,
@@ -212,12 +188,6 @@ DEFAULT_PARAMS = {
     # only flip on strong timing disagreement, protecting breathing/RSA recordings
     # where gap durations wobble without a real swap.
     "pass3_phase_stick_margin": 0.5,
-    "pass3_phase_autocorr_cycle": False,  # (Evaluated, off: envelope-autocorrelation cycle anchor did not help the benchmark.)
-    "pass3_phase_confidence_gate": True,      # Above the BPM ceiling, accept the decoder only when its mean duration-fit cost is below the threshold (regular rhythm → orientation trustworthy).
-    "pass3_phase_confidence_max_cost": 0.08,  # Max mean per-beat duration-fit cost to trust an above-ceiling decode (tuned: CirCor +1.0pt F1, native unchanged).
-    "pass3_recover_missed_s1": False,  # (Evaluated, off: envelope-confirmed recovery caught too few faint S1 to matter; absent beats have no envelope peak.)
-    "pass3_recover_amp_frac": 0.5,     # Recovered peak must reach this fraction of the neighbouring S1 amplitudes.
-    "pass3_phase_duration_sigma": 0.35,  # HSMM Gaussian duration-cost width (fraction of expected segment length) in the phase decoder.
 
     # --- 6.2 Large-gap plot diagnostics ---
     "pass3_calculate_large_gaps": True,
@@ -249,24 +219,15 @@ DEFAULT_PARAMS = {
     "pass1_bpm_gaussian_frac": 0.02,        # Used to derive Gaussian smoothing sigma for pass 1 BPM curve (smaller = tighter smoothing).
     "s1_s2_outlier_window_sec": 10.0,         # Half-window (seconds) for systole (S1→S2) MAD outlier removal. Increase → less aggressive (more global context). Decrease → more aggressive (more local).
     "s1_s2_outlier_mad_k": 2,              # MAD threshold multiplier for systole (S1→S2) outlier removal. Increase → less aggressive (keeps more points). Decrease → more aggressive (flags more as outliers).
-    "s1_s2_global_outlier_mad_k": 5.0,     # After local pass: global median ± k*MAD on interval (s). Higher = less sensitive. <=0 disables.
     # Hard clamps (seconds) on measured interval durations before MAD/outliers — very wide defaults = conservative (only insane values dropped).
     "systole_duration_clamp_min_sec": 0.02,   # S1→S2 / systole segment duration floor (below → dropped).
     "systole_duration_clamp_max_sec": 3.0,    # Ceiling; above → dropped before smoothing/outliers.
     "diastole_duration_clamp_min_sec": 0.02,  # S2→next S1 / diastole segment floor.
     "diastole_duration_clamp_max_sec": 3.0,  # Ceiling for absurd gaps/mislabels.
-    "systole_gaussian_frac": 0.05,          # Used to derive Gaussian smoothing sigma for systole curve (smaller = tighter smoothing).
     "contractility_average_window_sec": 1.0, # Time to average S1/S2 contractility (the contractility trace): long-term (contractility vs BPM), short-term (S1 vs inhale/exhale)
 
     # =================================================================================
-    # 8. Pass 4 — Viterbi Holistic Decoder  (pass3_emissions generation removed; restore from pass3 archived logic.md if needed)
-    # =================================================================================
-    "enable_pass4": False,                          # Guard: off until implementation matures. Set True to run Viterbi after Pass 3.
-    "pass4_transition_self_loop_weight": 0.85,      # Higher → decoder prefers longer state durations (more inertia). Lower → allows faster state transitions.
-    "pass4_emission_weight": 0.7,                   # Balance between spectral emissions (1.0) and BPM-prior only (0.0). Tune when emission quality is uncertain.
-
-    # =================================================================================
-    # 9. BPM Failure Detection (diagnostic only)
+    # 8. BPM Failure Detection (diagnostic only)
     # =================================================================================
     "bpm_min_physiological": 30.0,       # BPM below this is flagged as implausible.
     "bpm_max_physiological": 220.0,      # BPM above this is flagged as implausible.

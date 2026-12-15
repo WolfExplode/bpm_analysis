@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import random
+from pathlib import Path
 import sys
 from multiprocessing import Pool
 from typing import Dict, List, Optional, Tuple
@@ -125,6 +126,17 @@ def collect_recordings(root: str) -> List[Tuple[str, str]]:
 # ---------------------------------------------------------------------------
 # Pipeline run -> predicted S1/S2 centers
 # ---------------------------------------------------------------------------
+
+
+def split_recordings(root):
+    """Reserve every recording of subjects absent from the training sample."""
+    recordings = collect_recordings(root)
+    random.Random(0).shuffle(recordings)
+    train = recordings[:1000]
+    subjects = {Path(wav).stem.split("_")[0] for wav, _ in train}
+    test = [(wav, labels) for wav, labels in recordings
+            if Path(wav).stem.split("_")[0] not in subjects]
+    return train, test
 
 
 def _params() -> Dict:

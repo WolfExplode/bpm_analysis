@@ -138,7 +138,7 @@ reports or file formats is required (existing annotation CSVs are converted once
 ## 1. Scope
 
 - **In:** workspace screen, run screen, CLI, **Analysis** and **Annotation** files,
-  **Recording** fingerprinting, porting `benchmarking/` and `debug_helpers/` to the new formats.
+  **Recording** fingerprinting, porting `benchmarking/` and `tools/` to the new formats.
 - **Engine changes allowed:** instrumentation only — emit named debug traces, per-peak
   reasoning and **Defects** into the Analysis; move the systole/diastole computations
   out of `plotting.py`. Must be behavior-preserving, verified by an old-vs-new comparison
@@ -161,7 +161,7 @@ pcg/
   batch.py       run queue, BPM filename rename, start BPM from filename
   cli.py         analyze / inspect / export
   app/           Qt workspace + run screen
-benchmarking/, debug_helpers/, references/springer2015/   imports updated
+benchmarking/, tools/, references/springer2015/   imports updated
 ```
 
 `config.py` (engine parameters) stays the only place parameters are tuned. The app has
@@ -249,7 +249,7 @@ panel (BPM range, HRV, plausibility-gate result, algorithm used).
 
 ### Defects and Disagreements
 
-- Engine checks (from today's `debug_helpers` detectors: overlaps, peak/state swaps,
+- Engine checks (from today's `tools` detectors: overlaps, peak/state swaps,
   sequence violations, coverage, plausibility gate) run at the end of each analysis and
   are stored as **Defects** in the Analysis.
 - **Disagreements** (Analysis states vs Annotation) are computed live as you edit.

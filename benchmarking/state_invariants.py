@@ -52,7 +52,7 @@ from pcg.engine.defects.overlaps import find_overlapping_states  # noqa: E402
 from pcg.engine.defects.coverage import find_label_boundary_desync  # noqa: E402
 from pcg.engine.defects.sequence import find_sequence_violations  # noqa: E402
 from pcg.engine.defects.peak_state import find_peak_state_mismatches  # noqa: E402
-from debug_helpers.scan_sequence import _bpm_hint_from_name  # noqa: E402
+from tools.scan_sequence import _bpm_hint_from_name  # noqa: E402
 
 _BASELINE = os.path.join(_SCRIPT_DIR, "state_invariants_baseline.json")
 _METRICS = (

@@ -1,8 +1,8 @@
 """Viterbi decoder core + observation mapping (Pass 4 building blocks)."""
 import numpy as np
 
-from pcg.engine import viterbi
-from pcg.engine.viterbi import (
+from research import viterbi
+from research.viterbi import (
     N_STATES,
     STATE_S1,
     STATE_SYSTOLE,

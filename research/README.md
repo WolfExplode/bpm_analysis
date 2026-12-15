@@ -1,0 +1,17 @@
+# Detector experiments
+
+Run study modules from the repository root with `python -m research.<module>`.
+The reports include commands, data requirements and result tables. Some
+experiments depend on cached predictions from earlier training runs. The
+[training dependencies](../training/requirements.txt) cover model fitting.
+
+| Study | Modules | Results |
+| --- | --- | --- |
+| S1 detection | `cache_s1_study`, `verify_s1_study`, `ablate_s1`, `fit_ablation`, `summarize_s1_study` | [S1 ablations](reports/s1-ablation.md), [Pass 3](reports/pass3-ablation.md) |
+| Local timing and frame evidence | `local_s1`, `local_s1_groups`, `frame_prior` | [Local evidence](reports/local-s1.md), [frame prior](reports/frame-prior.md) |
+| Rhythm changes | `transition`, `short_cycles` | [Transitions](reports/transition.md), [short cycles](reports/short-cycles.md) |
+| Auricle | `auricle_compare`, `auricle_summary`, `auricle_diagnostics`, `auricle_motion` | [Dataset](reports/auricle.md), [comparison](reports/auricle-comparison.md) |
+
+The [Pass 4 Viterbi prototype](viterbi.py) needs the [archived Pass 3 emissions](../docs/archive/pass3%20archived%20logic.md).
+The production pipeline ends at Pass 3. The [decoder tests](../tests/test_viterbi.py)
+exercise the prototype independently.

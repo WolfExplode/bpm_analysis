@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from benchmarking import short_cycles as study
+from research import short_cycles as study
 
 
 def test_short_cost_is_soft_and_only_applies_below_300_ms():

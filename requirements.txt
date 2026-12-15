@@ -14,5 +14,5 @@ PySide6>=6.7
 pyqtgraph>=0.13.7
 sounddevice>=0.4
 
-# Not needed by the app: scripts/hr_reactivity.py (standalone smartwatch tool) also uses
+# Not needed by the app: tools/hr_reactivity.py (standalone smartwatch tool) also uses
 # plotly + ttkbootstrap. See references/ for comparison dependencies.

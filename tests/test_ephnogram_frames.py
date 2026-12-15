@@ -1,4 +1,4 @@
-from benchmarking.ephnogram_frames import IGNORE, window_labels
+from training.ephnogram_frames import IGNORE, window_labels
 
 
 def test_labels_follow_r_peaks_with_ignored_margins_and_irregular_cycles():
@@ -18,7 +18,7 @@ def test_too_few_beats_are_all_ignored():
 
 
 def test_implausible_template_timing_is_rejected():
-    from benchmarking.ephnogram_frames import plausible_timing
+    from training.ephnogram_frames import plausible_timing
     assert plausible_timing({"s1_lag": 0.04, "s2_lag": 0.30, "hr_med": 100.0})
     assert not plausible_timing({"s1_lag": 0.01, "s2_lag": 0.30, "hr_med": 100.0})  # S1 on the R-peak
     assert not plausible_timing({"s1_lag": 0.04, "s2_lag": 0.40, "hr_med": 100.0})  # systole > half of 0.6 s

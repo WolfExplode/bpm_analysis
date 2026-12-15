@@ -11,10 +11,10 @@ For installation, controls, and CLI commands, start with the [user guide](../REA
 | [pcg/app](../pcg/app/) | Qt desktop application and annotation workspace |
 | [references](../references/README.md) | Springer HSMM implementation, models, and training scripts |
 | [tests](../tests/README.md) | Application and engine tests |
-| [benchmarking](../benchmarking/README.md) | Dataset adapters, scoring, training, and benchmark runners |
-| [debug_helpers](../debug_helpers/README.md) | Commands for inspecting individual recordings and auditing defects |
-| [scripts](../scripts/) | Annotation migration, heart-rate reactivity analysis, and Directory Opus integration |
-| [Examples](../Examples/) | Sample outputs from the earlier HTML report workflow |
+| [benchmarking](../benchmarking/README.md) | Dataset adapters, scoring, and regression checks |
+| [training](../training/README.md) | Rebuild the frame, S1 and phase models |
+| [research](../research/README.md) | Experimental detectors, study scripts, reports and result tables |
+| [tools](../tools/README.md) | Diagnostics, annotation migration, smartwatch analysis and Directory Opus integration |
 
 ## Design and algorithms
 
@@ -25,7 +25,7 @@ For installation, controls, and CLI commands, start with the [user guide](../REA
 
 ## Benchmark reports
 
-The [benchmark guide](../benchmarking/README.md) groups scripts and results by study.
+See the [benchmark guide](../benchmarking/README.md) for evaluation commands and the [research index](../research/README.md) for experimental results.
 
 - [CirCor optimization log](benchmarks/circor-optimization.md)
 - [Confidence-gated phase decoding](benchmarks/global-phase-decoding.md)

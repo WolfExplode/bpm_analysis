@@ -26,7 +26,7 @@ def test_conv_matches_direct_dilated_convolution():
 
 def test_predict_frames_gives_probabilities_and_matches_torch():
     torch = pytest.importorskip("torch")
-    from benchmarking.train_frame_model import FrameNet
+    from training.train_frame_model import FrameNet
 
     net = FrameNet(7, width=6, dilations=(1, 2, 4)).eval()
     x = np.random.default_rng(2).normal(size=(50, 7)).astype(np.float32)

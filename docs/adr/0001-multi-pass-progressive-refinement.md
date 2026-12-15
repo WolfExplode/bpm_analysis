@@ -11,7 +11,7 @@ The greedy sequential approach was simply the first method that came to mind. Af
 
 ## Why Viterbi / Springer-style HSMM was deferred
 
-The reference implementation (Springer 2015, logistic-regression HSMM) assumes a *constant* heart rate per recording and a homogeneous, clinically-recorded input distribution. This project's database is the opposite: consumer-grade recordings with *changing* heart rate (exercise/recovery) and recording-specific acoustic quirks. Springer's priors do not transfer, and without a strong prior a Viterbi pass is non-trivial to parameterise — so Pass 4 (Viterbi) exists as a stub but is disabled for now.
+The reference implementation (Springer 2015, logistic-regression HSMM) assumes a *constant* heart rate per recording and a homogeneous, clinically-recorded input distribution. This project's database is the opposite: consumer-grade recordings with *changing* heart rate (exercise/recovery) and recording-specific acoustic quirks. Springer's priors do not transfer, and without a strong prior a Viterbi pass is non-trivial to parameterise — so the [experimental Pass 4 decoder](../../research/viterbi.py) remains outside the production engine.
 
 ## Consequences
 

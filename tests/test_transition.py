@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from benchmarking import transition as tr
+from research import transition as tr
 
 
 def test_projection_uses_distinct_intervals_on_each_side(monkeypatch):

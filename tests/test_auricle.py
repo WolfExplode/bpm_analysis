@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from benchmarking.adapters.auricle import quality_checks, reference_windows, signals
-from benchmarking.auricle_summary import accepted, activity_masks, event_counts, session
+from research.auricle_summary import accepted, activity_masks, event_counts, session
 from benchmarking.bench_scoring import score_file
 
 
@@ -64,7 +64,7 @@ def test_global_matching_gaps_and_tempo():
 
 
 def test_paired_comparison_needs_enough_beats_in_both_conditions():
-    from benchmarking.auricle_summary import participant_deltas
+    from research.auricle_summary import participant_deltas
 
     perfect = dict(tp_100=20, fn_100=0, fp_100=0)
     sparse = dict(tp_100=19, fn_100=0, fp_100=0)

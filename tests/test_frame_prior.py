@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from benchmarking import frame_prior as fp
+from research import frame_prior as fp
 
 
 def test_local_period_and_phase_support():

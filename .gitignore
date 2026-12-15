@@ -47,16 +47,16 @@ benchmark_summary.json
 benchmarking/circor_benchmark_result.json
 benchmarking/circor_full_timing.txt
 benchmarking/*.log
-# debug_helpers generated artifacts (scan --json dumps, run logs)
-debug_helpers/*.log
-debug_helpers/*_report.json
-debug_helpers/inv_off.json
+# tools generated artifacts (scan --json dumps, run logs)
+tools/*.log
+tools/*_report.json
+tools/inv_off.json
 
 Archived
 /docs/archive/*.html
 # Analysis library (pcg.analysis.Library)
 library/
-debug_helpers/*_report.csv
+tools/*_report.csv
 
 # Springer2015: generated compare reports and the vendored third-party MATLAB release
 # (only needed to re-run port_pretrained_model.py / train_on_springer_original.py; committed .npz models cover comparisons)

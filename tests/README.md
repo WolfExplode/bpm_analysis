@@ -27,11 +27,11 @@ python -m pytest
 | `test_hrv.py`               | `engine.hrv`        | MAD outlier masks, duration clamps, windowed RMSSD/SDNN |
 | `test_noise_segments.py`    | `engine.noise_segments` | HF noise-segment detection and interval merging |
 | `test_correction.py`, `test_phase_decision.py` | `engine.correction`, `engine.phase_decision` | Pass 3 helpers and the phase-subset DP |
-| `test_viterbi.py`           | `engine.viterbi`    | log-domain decode, forbidden transitions, emission/transition normalization |
+| `test_viterbi.py`           | `research.viterbi`    | log-domain decode, forbidden transitions, emission/transition normalization |
 | `test_frame_model.py`       | `engine.frame_model` | 10 ms frame inputs are gain invariant, NumPy dilated convolution and inference match PyTorch (skipped without torch), per-candidate features are missing without a model, frame S1 peaks |
 | `test_sound_classifier.py`  | `engine.sound_classifier` | phase-reversal pair rebuild, gain invariance, frame-model candidates only where no envelope candidate exists, capped frame evidence |
 | `test_run_benchmark.py`     | `benchmarking.run_benchmark` | predictions in noisy or unlabelled time are unscored, not extra |
-| `test_ephnogram_frames.py`  | `benchmarking.ephnogram_frames` | ECG-derived frame labels: S1/S2 at R-peak lags, ignored timing margins and irregular cycles, implausible template timing rejected |
+| `test_ephnogram_frames.py`  | `training.ephnogram_frames` | ECG-derived frame labels: S1/S2 at R-peak lags, ignored timing margins and irregular cycles, implausible template timing rejected |
 | `test_audio_preprocessing.py` | `engine.audio_preprocessing` | centered moving average (bit-exact vs pandas), sparse-trough interpolation, rolling quantile |
 | `test_state_overlap.py`, `test_coverage_detector.py`, `test_state_sequence.py`, `test_peak_state_mismatch.py` | `engine.defects.*` | the four invariant checks behind Defects |
 | `test_analysis_file.py`     | `pcg.analysis`, `pcg.recording`, `engine.traces` | Analysis zip round trip, staleness (params / engine code, not run settings), library paths, Trace validation / shifting / windowing, fingerprint stable across rename and WAV↔FLAC but not trimming, fingerprint cache, channel extraction, protected folders |

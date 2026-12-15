@@ -223,17 +223,3 @@ class AnalysisData(TypedDict, total=False):
 
     pass3_measured_diastole: np.ndarray
     """Alias for pass3_measured_phase_final_diastole (rasterized durations)."""
-
-    # =========================================================================
-    # Pass 4 (Viterbi) — set by viterbi.run_viterbi_pass
-    # =========================================================================
-
-    pass3_emissions: np.ndarray
-    """Emission probability matrix (shape T×3) feeding the Viterbi decoder.
-    See pass3 archived logic.md for the generation code (currently disabled)."""
-
-    pass4_state_sequence: np.ndarray
-    """Viterbi-decoded state label sequence (int32, shape n_samples)."""
-
-    pass4_s1_peaks: np.ndarray
-    """S1 peak sample indices derived from the Viterbi state sequence (int64)."""

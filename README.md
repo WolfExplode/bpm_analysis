@@ -28,7 +28,7 @@ pcg/
 Terms (Recording, Analysis, Annotation, Defect, Disagreement, ...) are defined in
 [CONTEXT.md](CONTEXT.md); the design is in [docs/workspace-requirements.md](docs/workspace-requirements.md).
 
-For the repository layout, algorithm notes, and benchmark reports, see the [project guide](docs/README.md).
+See the [project guide](docs/README.md) for the repository layout, [evaluation](benchmarking/README.md), [model training](training/README.md), [research reports](research/README.md), and [diagnostic tools](tools/README.md).
 
 - **Analyses** are stored in `library/` (or `$PCG_LIBRARY`), keyed by a fingerprint of the
   recording's audio samples, so renaming a file (including writing BPM into its name) never
@@ -159,8 +159,8 @@ spectrum. It adds how each candidate sounds to the envelope and rhythm evidence,
 its S1 and S2 probabilities appear as traces in the workspace. The engine runs it with
 NumPy (`pcg/engine/frame_model.npz`); training needs PyTorch, preferably with CUDA:
 ```bash
-python -m benchmarking.train_frame_model inputs --steps 4000 --ephnogram <EPHNOGRAM root>
-python -m benchmarking.train_s1_classifier inputs --frame-oof outputs/frame_model/oof.npz
+python -m training.train_frame_model inputs --steps 4000 --ephnogram <EPHNOGRAM root>
+python -m training.train_s1_classifier inputs --frame-oof outputs/frame_model/oof.npz
 ```
 The first command never trains on the classifier's reserved recordings. It splits the
 rest into folds by uploader or series, so the out-of-fold probabilities the classifier
@@ -171,7 +171,7 @@ down an untrained default branch.
 `--ephnogram` adds half of each training batch from
 [EPHNOGRAM](https://physionet.org/content/ephnogram/) exercise and rest recordings. They are
 labelled from the simultaneous ECG
-([benchmarking/ephnogram_frames.py](benchmarking/ephnogram_frames.py)), using only windows
+([training/ephnogram_frames.py](training/ephnogram_frames.py)), using only windows
 whose PCG is noted Good and whose ECG timing is physiological. See
 [EPHNOGRAM training](docs/benchmarks/ephnogram-training.md). On a GPU the frame trainer
 takes about two minutes, and the classifier trainer about thirty seconds.
@@ -182,7 +182,7 @@ odds, capped at ±1, to each candidate's classifier score (`s1_frame_evidence_we
 envelope peak (`s1_frame_candidate_threshold`). See
 [frame-evidence decoding](docs/benchmarks/frame-evidence-decoding.md). Pass 3's gap state
 insert is off by default, because it added more false beats than real ones once the
-classifier chose the beats ([Pass 3 ablation](docs/benchmarks/pass3-ablation.md)).
+classifier chose the beats ([Pass 3 ablation](research/reports/pass3-ablation.md)).
 
 With at least five confident examples of each sound, the decoder compares candidate
 spectra with the recording's median S1 and S2 spectra. It also estimates the typical
@@ -196,12 +196,12 @@ up to 75% of the combined score when the first classifier is uncertain. Pass 3 k
 the observed timeline when high-frequency noise flags overlap at least a quarter of
 eight or more S1s. This guard applies only when the learned classifier ran.
 
-Run `python -m benchmarking.train_phase_model` to reproduce `pcg/engine/phase_model.npz`
+Run `python -m training.train_phase_model` to reproduce `pcg/engine/phase_model.npz`
 from CirCor. See the [phase discrimination benchmark](docs/benchmarks/phase-discrimination.md)
 for the training split, ablation and remaining failure cases. See the
-[35-configuration S1 study](docs/benchmarks/s1-ablation.md) for comparisons of
+[35-configuration S1 study](research/reports/s1-ablation.md) for comparisons of
 the individual passes, single-model alternatives and the verified implementation cleanup.
-The [unified classifier follow-up](docs/benchmarks/local-s1.md) evaluates local timing
+The [unified classifier follow-up](research/reports/local-s1.md) evaluates local timing
 and acoustic templates on exercise, irregular rhythms and tempo changes.
 
 `benchmarking/run_benchmark.py` reports predicted S1s inside spans marked noisy, or
@@ -210,7 +210,7 @@ in time no Annotation span covers, as unscored rather than as errors. An unmatch
 contributes an S1-to-S1 interval to the annotation BPM calculation.
 
 **Invariant gate** — `python benchmarking/state_invariants.py` (no ground truth needed; see
-[debug_helpers/README.md](debug_helpers/README.md)).
+[tools/README.md](tools/README.md)).
 
 ## Blender CSV workflow
 
