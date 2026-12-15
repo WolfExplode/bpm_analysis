@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from benchmarking.adapters import circor
+from benchmarking.params import benchmark_params
 from training.train_s1_classifier import export_model, fit_model
 from pcg.engine import sound_classifier
 from pcg.engine.phase_model import phase_features
@@ -41,7 +42,7 @@ def training_row(task):
 
     # Use the production candidate generator without requiring a trained phase model.
     with patch.object(sound_classifier, "_combine_phase_scores", collect):
-        result = circor.run_analysis(wav, circor._params(), None)
+        result = circor.run_analysis(wav, benchmark_params(), None)
     if not result.ok or len(rows) != 1:
         raise ValueError(f"Unable to extract one candidate sequence for {wav}")
     return rows[0]

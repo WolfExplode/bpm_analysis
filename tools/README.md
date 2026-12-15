@@ -65,7 +65,9 @@ they check — so a change can trade accuracy for structural breakage invisibly
 
 [`benchmarking/state_invariants.py`](../benchmarking/state_invariants.py) runs the
 pipeline once per file and applies **all four** detectors, aggregates the totals,
-and compares them to a committed baseline — failing if any metric regresses. It
+and fails if any defect total or the pipeline error count exceeds the committed
+baseline. Exit code 2 means no WAVs, no successful analyses, or a different file
+count. A run with no successful analyses cannot replace the baseline. The gate
 needs no ground truth (unlike `run_benchmark.py`, which scores against Annotations). Run it before/after any
 change to Pass 3:
 

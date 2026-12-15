@@ -14,6 +14,7 @@ from pcg.engine.config import param
 
 from ..bench_scoring import score_file
 from . import circor
+from benchmarking.params import benchmark_params
 from .pcg_library import ROOT
 
 
@@ -57,7 +58,7 @@ def score(task):
     with wave.open(io.BytesIO(audio)) as wav:
         duration = wav.getnframes() / wav.getframerate()
     refs, dropped = s1_labels(labels, duration)
-    params = circor._params()
+    params = benchmark_params()
     rate = int(param(params, "preprocess_target_sample_rate"))
     with tempfile.TemporaryDirectory() as folder:
         wav_path = Path(folder) / "input.wav"

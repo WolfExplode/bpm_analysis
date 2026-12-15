@@ -228,3 +228,24 @@ def test_worker_runs_cli_in_fresh_process(workspace, tmp_path):
     assert (result.start, result.end) == (6, 8)
     assert all(6 <= s.start < s.end <= 8 for s in result.spans)
     assert not list(tmp_path.glob("*.annotation.json"))
+
+
+def test_new_recording_clears_previous_analysis_while_waiting(workspace, monkeypatch, tmp_path):
+    ws = workspace
+    ws.disagreements = [an.Disagreement("extra", 1, 2, "old")]
+    ws.issues_panel.set_issues([], ws.disagreements)
+    ws.summary_text.setPlainText("old summary")
+    ws.info_label.setText("old BPM")
+    ws.gate_badge.show()
+    ws._issues_timer.start()
+    monkeypatch.setattr(ws.library.fingerprints, "get", lambda _: "new")
+    monkeypatch.setattr(ws, "rerun", lambda: None)
+    monkeypatch.setattr(ws, "_load_audio", lambda: None)
+    ws.open_recording(str(tmp_path / "new.wav"))
+    assert not ws._issues_timer.isActive()
+    assert not ws.disagreements
+    assert ws.issues_btn.text() == "Issues"
+    assert not ws.issues_panel.listing.count()
+    assert not ws.summary_text.toPlainText()
+    assert not ws.info_label.text()
+    assert ws.gate_badge.isHidden()

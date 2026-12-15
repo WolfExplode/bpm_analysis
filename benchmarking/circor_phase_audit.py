@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.join(_THIS, "adapters"))
 sys.path.insert(0, _THIS)
 
 from adapters import circor as cc  # noqa: E402
+from benchmarking.params import benchmark_params  # noqa: E402
 from bench_scoring import derive_metrics, filter_to_windows, s1_centers, score_file  # noqa: E402
 
 TOL = 0.06
@@ -32,7 +33,7 @@ def _audit_one(task):
     if not manual:
         return None
     windows = cc.labeled_windows(gt)
-    pred = cc.predict_centers(wav, cc._W_PARAMS or cc._params(), cc._W_SR)
+    pred = cc.predict_centers(wav, cc._W_PARAMS or benchmark_params(), cc._W_SR)
     if pred is None:
         return None
     ps1 = filter_to_windows(pred[0], windows)

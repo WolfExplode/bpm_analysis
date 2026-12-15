@@ -22,11 +22,13 @@ Metrics (lower is better; all should trend to 0 except where noted):
 Usage (from repo root):
     python benchmarking/state_invariants.py                         # compare to baseline
     python benchmarking/state_invariants.py --write-baseline        # (re)write baseline
-    python benchmarking/state_invariants.py inputs/Difficulty 3 -j 8
+    python benchmarking/state_invariants.py "inputs/Difficulty 3" -j 8
     python benchmarking/state_invariants.py --json out.json
 
-Exit code: 0 if no metric regressed vs the baseline (or no baseline / --write-baseline);
-1 if any total metric increased. With no baseline file it just reports.
+Exit codes
+    0  No regression, report only, or successful baseline write.
+    1  A defect total or the pipeline error count increased.
+    2  No files, no successful analyses, or incompatible corpus size.
 """
 from __future__ import annotations
 
@@ -46,7 +48,7 @@ for _p in (_REPO, _SCRIPT_DIR):
 
 import soundfile as sf  # noqa: E402
 
-from pcg.engine.config import DEFAULT_PARAMS  # noqa: E402
+from benchmarking.params import benchmark_params  # noqa: E402
 from pcg.engine import run_analysis  # noqa: E402
 from pcg.engine.defects.overlaps import find_overlapping_states  # noqa: E402
 from pcg.engine.defects.coverage import find_label_boundary_desync  # noqa: E402
@@ -59,25 +61,6 @@ _METRICS = (
     "overlaps_gap_rebuild", "overlaps_edge_paint", "coverage_desync_runs",
     "seq_missing_s1", "seq_bad_transition", "swap_mismatches",
 )
-
-
-def _params():
-    p = dict(DEFAULT_PARAMS)
-    # A/B a single param against the gate, e.g. STATE_PARAM_OVERRIDES="pass3_interval_phase_relabel=false".
-    raw = os.environ.get("STATE_PARAM_OVERRIDES", "")
-    for item in (s for s in raw.split(",") if s.strip()):
-        k, _, v = item.partition("=")
-        k, v = k.strip(), v.strip()
-        if not k:
-            continue
-        if v.lower() in ("true", "false"):
-            p[k] = v.lower() == "true"
-        else:
-            try:
-                p[k] = float(v)
-            except ValueError:
-                p[k] = v
-    return p
 
 
 def _collect_wavs(paths):
@@ -167,6 +150,8 @@ def main(argv=None):
     ap.add_argument("--jobs", "-j", type=int, default=max(1, (os.cpu_count() or 2) - 1),
                     help="Parallel worker processes (default: CPU count - 1).")
     ns = ap.parse_args(argv)
+    if ns.json and os.path.normcase(os.path.realpath(ns.json)) == os.path.normcase(os.path.realpath(ns.baseline)):
+        ap.error("--json must be a separate file from --baseline")
 
     for s in (sys.stdout, sys.stderr):
         try:
@@ -180,13 +165,12 @@ def main(argv=None):
         print("No WAV files found.", file=sys.stderr)
         return 2
 
-    params = _params()
+    params = benchmark_params("STATE_PARAM_OVERRIDES")
     jobs = max(1, int(ns.jobs))
     print(f"Checking state invariants over {len(wavs)} file(s) ({jobs} worker(s))...", flush=True)
     per_file = {}
-    errors = 0
     if jobs == 1:
-        for i, wav in enumerate(wavs, 1):
+        for wav in wavs:
             per_file[os.path.relpath(wav, _REPO)] = _metrics_for_file(wav, params)
     else:
         with ProcessPoolExecutor(max_workers=jobs, initializer=_worker_init, initargs=(params,)) as ex:
@@ -209,6 +193,10 @@ def main(argv=None):
             json.dump(result, fh, indent=2)
         print(f"Wrote {ns.json}")
 
+    if errors == agg["n_files"]:
+        print("No successful analyses. Cannot evaluate or write a baseline.", file=sys.stderr)
+        return 2
+
     if ns.write_baseline:
         with open(ns.baseline, "w", encoding="utf-8") as fh:
             json.dump({"aggregate": agg, "errors": errors}, fh, indent=2)
@@ -219,7 +207,9 @@ def main(argv=None):
         print(f"\nNo baseline at {ns.baseline}; run with --write-baseline to create one.")
         return 0
 
-    base_agg = json.load(open(ns.baseline, encoding="utf-8"))["aggregate"]
+    with open(ns.baseline, encoding="utf-8") as fh:
+        baseline = json.load(fh)
+    base_agg = baseline["aggregate"]
     base = base_agg["totals"]
     base_n = int(base_agg.get("n_files", 0))
     if base_n and base_n != agg["n_files"]:
@@ -229,8 +219,9 @@ def main(argv=None):
         return 2
     print("\n=== vs baseline ===")
     regressed = False
-    for m in _METRICS:
-        cur, b = agg["totals"][m], base.get(m, 0)
+    comparisons = [(m, agg["totals"][m], base.get(m, 0)) for m in _METRICS]
+    comparisons.append(("pipeline errors", errors, baseline.get("errors", 0)))
+    for m, cur, b in comparisons:
         delta = cur - b
         tag = "OK" if delta <= 0 else "REGRESSION"
         if delta > 0:
@@ -238,9 +229,9 @@ def main(argv=None):
         sign = f"+{delta}" if delta > 0 else str(delta)
         print(f"  {m:22} {cur:7} (baseline {b:7})  {sign:>7}  {tag}")
     if regressed:
-        print("\nFAIL: a structural invariant regressed against the baseline.")
+        print("\nFAIL: a defect total or pipeline error count increased.")
         return 1
-    print("\nPASS: no structural invariant regressed.")
+    print("\nPASS: no increase in defects or pipeline errors.")
     return 0
 
 

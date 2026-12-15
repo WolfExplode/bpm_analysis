@@ -54,7 +54,7 @@ from bench_scoring import (  # noqa: E402
     s2_centers,
     score_file,
 )
-from pcg.engine.config import DEFAULT_PARAMS  # noqa: E402
+from benchmarking.params import benchmark_params  # noqa: E402
 from pcg.engine import run_analysis  # noqa: E402
 
 DEFAULT_ROOT = os.path.join(
@@ -139,26 +139,6 @@ def split_recordings(root):
     return train, test
 
 
-def _params() -> Dict:
-    p = dict(DEFAULT_PARAMS)
-    # Optional param overrides via env (so sweeps reach spawned workers).
-    # Format: BENCH_PARAM_OVERRIDES="key=val,key=val" (numeric/bool values).
-    raw = os.environ.get("BENCH_PARAM_OVERRIDES", "")
-    for item in (s for s in raw.split(",") if s.strip()):
-        k, _, v = item.partition("=")
-        k, v = k.strip(), v.strip()
-        if not k:
-            continue
-        if v.lower() in ("true", "false"):
-            p[k] = v.lower() == "true"
-        else:
-            try:
-                p[k] = float(v)
-            except ValueError:
-                p[k] = v
-    return p
-
-
 def predict_centers(
     wav_path: str, params: Dict, sample_rate: int
 ) -> Optional[Tuple[List[float], List[float]]]:
@@ -192,7 +172,7 @@ _W_SR: int = 600
 def _init_worker() -> None:
     """Build pipeline params once per worker process."""
     global _W_PARAMS, _W_SR
-    _W_PARAMS = _params()
+    _W_PARAMS = benchmark_params()
     _W_SR = int(_W_PARAMS.get("preprocess_target_sample_rate", 600))
 
 
@@ -206,7 +186,7 @@ def _score_one(task: Tuple[str, str]) -> Dict:
         return {"file": name, "skip": "empty labels"}
     windows = labeled_windows(gt_spans)
 
-    pred = predict_centers(wav_path, _W_PARAMS or _params(), _W_SR)
+    pred = predict_centers(wav_path, _W_PARAMS or benchmark_params(), _W_SR)
     if pred is None:
         return {"file": name, "skip": "pipeline error / no data"}
     pred_s1 = filter_to_windows(pred[0], windows)

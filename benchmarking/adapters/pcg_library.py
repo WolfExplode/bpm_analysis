@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from . import circor
+from benchmarking.params import benchmark_params
 from ..bench_scoring import filter_to_windows, s1_centers, score_file
 from pcg.engine import correction, sound_classifier
 from pcg.engine.config import param
@@ -72,7 +73,7 @@ def score(task, windows=None, *, phase=False):
     if not labels or not wav.exists():
         return dict(result, skip="empty or invalid labels" if not labels else "missing audio")
     result["beats"] = len(labels)
-    params = circor._params()
+    params = benchmark_params()
     rate = int(param(params, "preprocess_target_sample_rate"))
     with ExitStack() as stack:
         if phase:

@@ -1,6 +1,6 @@
 # Tests
 
-Fast, deterministic unit tests — no real recordings, no FFmpeg, no GUI. They guard the
+Fast, deterministic unit tests — no real recordings, no FFmpeg, offscreen Qt. They guard the
 math/logic that algorithm tuning and refactors are most likely to silently break, and the
 file formats and editing rules of the workspace.
 
@@ -15,6 +15,8 @@ python -m pytest
 
 | File | Module under test | What it pins down |
 |------|-------------------|-------------------|
+| `test_benchmark_gate.py` | `benchmarking.state_invariants`, `benchmarking.params` | failed analyses, baseline protection, parameter overrides |
+| `test_issues_panel.py` | `app.issues_panel` | filter persistence, issue navigation and list overflow |
 | `test_engine_boundary.py`   | `pcg/engine`        | engine files import only the engine (relative) and third-party compute packages; importing `pcg.engine` loads no `pcg.*` app module and no UI/output package |
 | `test_no_param_drift.py`    | whole repo          | parameters are read with `param(params, key)`, never `params.get(key, <literal>)` |
 | `test_config.py`            | `engine.config`     | param schema, `validate_params` warns once per unknown key, `param` fallback |

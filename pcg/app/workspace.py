@@ -3,9 +3,6 @@ from __future__ import annotations
 
 import re
 import threading
-from dataclasses import dataclass, field
-from datetime import datetime
-from html import escape
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -26,6 +23,9 @@ from .audio import SOURCE_FILTERED, Player, load_playback_audio, original_audio_
 from .chart import DEFAULT_BPM_RANGE, annotation_bpm_curve, render_bpm_chart
 from .export_dialog import ExportDialog
 from .gain_editor import GainEditor
+from .issues_panel import IssuesPanel
+from .lanes import Lane, LaneViewBox, OverviewViewBox, whole_data_bounds
+from .summary import summary_html
 from .range_edit import PendingRangeEdit, SelectionChanged
 from .recovery_editor import RecoveryEditor
 from .recording_panel import RecordingPanel
@@ -68,11 +68,6 @@ ROW_DIS = (1.02, 1.13)
 ROW_ALG = (1.15, 2.15)
 ROW_DEF = (2.17, 2.28)
 HOVER_PX = 8
-HRV_LABELS = {
-    "avg_bpm": "Mean BPM", "min_bpm": "Min BPM", "max_bpm": "Max BPM", "avg_rmssdc": "RMSSDc",
-    "avg_sdnn": "SDNN", "avg_lf_power": "LF power", "avg_hf_power": "HF power", "avg_lf_hf_ratio": "LF/HF",
-}
-RUN_SETTING_LABELS = {"analysis_start_sec": "Skipped start (s)"}
 
 
 def legend_label(name: str) -> str:
@@ -80,198 +75,6 @@ def legend_label(name: str) -> str:
     "Instant BPM (Pass 1, outliers removed)" -> "Instant BPM (outliers removed)"."""
     out = re.sub(r"\(Pass \d+(?:, )?", "(", name)
     return re.sub(r"\s*\(\)", "", out).strip()
-
-
-@dataclass
-class Lane:
-    name: str
-    plot: pg.PlotItem
-    widget: Optional[pg.PlotWidget] = None
-    legend: Optional[LaneLegend] = None
-    box: Optional[QtWidgets.QWidget] = None  # legend + plot: what the lane splitter holds
-    items: Dict[str, object] = field(default_factory=dict)
-    playhead: Optional[pg.InfiniteLine] = None
-    region: Optional[pg.LinearRegionItem] = None
-
-
-def _whole_data_bounds(item: pg.PlotDataItem):
-    """dataBounds over the full series: with view clipping on, pyqtgraph's own bounds follow the visible
-    window, which would make an auto-ranged y-axis rescale while panning."""
-    cache: Dict[int, Tuple[Optional[float], Optional[float]]] = {}
-
-    def bounds(ax, frac=1.0, orthoRange=None):
-        if ax not in cache:
-            data = item.getOriginalDataset()[ax]
-            finite = data[np.isfinite(data)] if data is not None and len(data) else data
-            cache[ax] = (float(finite.min()), float(finite.max())) if finite is not None and len(finite) else (None, None)
-        return cache[ax]
-
-    return bounds
-
-
-class LaneViewBox(pg.ViewBox):
-    """Time scrubbing, pan/zoom, and drag gestures for loops and edits.
-
-    The wheel zooms time over the plot; over the y-axis (or with Ctrl) it scales the y-axis around
-    the cursor. Double-clicking the y-axis returns to auto-range.
-    """
-
-    def __init__(self, ws: "Workspace", lane: str):
-        super().__init__()
-        self.ws = ws
-        self.lane = lane
-        self.setMouseEnabled(x=True, y=False)
-        self.setMenuEnabled(False)
-        self._drag_mode: Optional[str] = None
-        self._drag_ref: object = None
-
-    def wheelEvent(self, ev, axis=None):
-        if self.lane == "signal" and axis is None and self.ws.gain_editor.wheel(ev):
-            return
-        if self.lane == "states" or not (axis == 1 or ev.modifiers() & QtCore.Qt.KeyboardModifier.ControlModifier):
-            return super().wheelEvent(ev, axis)
-        ev.accept()
-        delta = ev.delta()  # QGraphicsSceneWheelEvent: no angleDelta()
-        if delta:
-            self.ws.zoom_y(self.lane, self.mapSceneToView(ev.scenePos()).y(), 0.9 ** (delta / 120))
-
-    def mouseDragEvent(self, ev, axis=None):
-        if ev.button() == QtCore.Qt.MouseButton.RightButton:  # pyqtgraph's right-drag zoom is not wanted
-            ev.ignore()
-            return
-        if axis == 1 and self.lane != "states" and ev.button() == QtCore.Qt.MouseButton.LeftButton:
-            ev.accept()  # dragging the y-axis slides the lane's y-range up and down
-            dy = self.mapSceneToView(ev.scenePos()).y() - self.mapSceneToView(ev.lastScenePos()).y()
-            self.ws.pan_y(self.lane, -dy, final=ev.isFinish())
-            return
-        if ev.button() != QtCore.Qt.MouseButton.LeftButton:
-            return super().mouseDragEvent(ev, axis)
-        x = self.mapSceneToView(ev.scenePos()).x()
-        if ev.isStart():
-            x0 = self.mapSceneToView(ev.buttonDownScenePos()).x()
-            y0 = self.mapSceneToView(ev.buttonDownScenePos()).y()
-            if ev.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier:
-                self._drag_mode, self._drag_ref = "region", x0
-            elif self.lane == "signal" and self.ws.gain_editor.hit(ev.buttonDownScenePos()) is not None:
-                editor = self.ws.gain_editor
-                index = editor.hit(ev.buttonDownScenePos())
-                self._drag_mode, self._drag_ref = "gain", index
-            elif self.lane == "bpm" and self.ws.recovery_editor.hit(ev.buttonDownScenePos()) is not None:
-                self._drag_mode, self._drag_ref = "recovery", self.ws.recovery_editor.hit(ev.buttonDownScenePos())
-            elif self.ws.paint_kind is not None:
-                self._drag_mode, self._drag_ref = "paint", (self.ws.paint_kind, x0)
-            elif self.ws.region_edge_at(self, x0) is not None:
-                side = self.ws.region_edge_at(self, x0)
-                a, b = self.ws.region
-                edge, fixed = (a, b) if side == "start" else (b, a)
-                self._drag_mode, self._drag_ref = "region_resize", (side, fixed, x0 - edge)
-            else:
-                edge = self.ws.region_annotation_edge_at(self, x0, y0) if self.lane == "states" else None
-                if edge:
-                    self._drag_mode, self._drag_ref = "resize", edge
-                else:
-                    self._drag_mode, self._drag_ref = ("scrub" if axis is None else None), None
-        if self._drag_mode is None:
-            return super().mouseDragEvent(ev, axis)
-        ev.accept()
-        if self._drag_mode == "region":
-            self.ws.set_region((self._drag_ref, x), final=ev.isFinish())
-        elif self._drag_mode == "region_resize":
-            side, fixed, offset = self._drag_ref
-            self.ws.resize_region(side, fixed, x - offset, final=ev.isFinish())
-        elif self._drag_mode == "gain":
-            self.ws.gain_editor.move(self._drag_ref, x, self.mapSceneToView(ev.scenePos()).y())
-        elif self._drag_mode == "recovery":
-            self.ws.recovery_editor.select(self._drag_ref)
-            self.ws.recovery_editor.move(self._drag_ref, x)
-        elif self._drag_mode == "paint":
-            kind, start = self._drag_ref
-            self.ws.preview_region(kind, (start, x), final=ev.isFinish())
-        elif self._drag_mode == "resize":
-            span, side = self._drag_ref
-            a, b = (x, span.end) if side == "start" else (span.start, x)
-            self.ws.preview_region(span.kind, (a, b), final=ev.isFinish(), replacing=span)
-        elif self._drag_mode == "scrub":
-            self.ws.seek(x)
-        if ev.isFinish():
-            self._drag_mode = None
-
-    def mouseClickEvent(self, ev):
-        if self.lane == "bpm" and self.sceneBoundingRect().contains(ev.scenePos()) and not (
-                ev.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier):
-            editor = self.ws.recovery_editor
-            index = editor.hit(ev.scenePos())
-            if ev.button() == QtCore.Qt.MouseButton.LeftButton:
-                if editor.add_btn.isChecked():
-                    editor.add(self.mapSceneToView(ev.scenePos()).x())
-                elif index is not None:
-                    editor.select(index)
-                else:
-                    editor.select(None)
-                    self.ws.click(self.lane, self.mapSceneToView(ev.scenePos()).x(),
-                                  self.mapSceneToView(ev.scenePos()).y())
-                ev.accept()
-                return
-        if self.lane == "signal":
-            editor = self.ws.gain_editor
-            if self.sceneBoundingRect().contains(ev.scenePos()) and not (
-                    ev.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier):
-                index = editor.hit(ev.scenePos())
-                if ev.button() == QtCore.Qt.MouseButton.RightButton:
-                    if index is not None:
-                        editor.remove(index)
-                    ev.accept()
-                    return
-                if ev.button() == QtCore.Qt.MouseButton.LeftButton:
-                    if index is None and editor.add_btn.isChecked():
-                        editor.add(self.mapSceneToView(ev.scenePos()).x())
-                    elif index is not None:
-                        editor.select(index)
-                    else:
-                        editor.select(None)
-                        self.ws.click(self.lane, self.mapSceneToView(ev.scenePos()).x(),
-                                      self.mapSceneToView(ev.scenePos()).y())
-                    ev.accept()
-                    return
-        if ev.button() != QtCore.Qt.MouseButton.LeftButton:
-            return
-        ev.accept()
-        if not self.sceneBoundingRect().contains(ev.scenePos()):  # forwarded from the y-axis
-            if ev.double():
-                self.ws.reset_y(self.lane)
-            return
-        pos = self.mapSceneToView(ev.scenePos())
-        if ev.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier:
-            self.ws.set_region(None, final=True)
-            return
-        self.ws.click(self.lane, pos.x(), pos.y())
-
-
-class OverviewViewBox(pg.ViewBox):
-    """Click or drag anywhere on the overview to centre the view window on the cursor; the wheel
-    grows/shrinks the window."""
-
-    def __init__(self, ws: "Workspace"):
-        super().__init__(enableMenu=False)
-        self.ws = ws
-        self.setMouseEnabled(x=False, y=False)
-
-    def mouseClickEvent(self, ev):
-        if ev.button() == QtCore.Qt.MouseButton.LeftButton:
-            ev.accept()
-            self.ws.center_view_at(self.mapSceneToView(ev.scenePos()).x())
-
-    def wheelEvent(self, ev, axis=None):
-        ev.accept()
-        if ev.delta():
-            self.ws.scale_view(0.9 ** (-ev.delta() / 120))  # scroll up grows the window (opposite of the lanes)
-
-    def mouseDragEvent(self, ev, axis=None):
-        if ev.button() != QtCore.Qt.MouseButton.LeftButton:
-            ev.ignore()
-            return
-        ev.accept()
-        self.ws.center_view_at(self.mapSceneToView(ev.scenePos()).x())
 
 
 class Workspace(QtWidgets.QWidget):
@@ -318,7 +121,7 @@ class Workspace(QtWidgets.QWidget):
         self._metas: Dict[str, TraceMeta] = {}   # every trace of the open Analysis, incl. the pseudo-traces
         self._styles: Dict[str, theme.TraceStyle] = {}
         self.lanes: Dict[str, Lane] = {}
-        self._issues: List[Tuple[str, str, float, float, str]] = []  # (source, kind, start, end, message)
+
         self._syncing = False
         self._audio_token = 0
         self._peak_kinds = np.array([], dtype=object)
@@ -489,27 +292,17 @@ class Workspace(QtWidgets.QWidget):
         self._lane_bar_lay.setContentsMargins(10, 4, 10, 4)
         self._lane_bar_lay.setSpacing(6)
 
-        issues = QtWidgets.QWidget()
-        il = QtWidgets.QVBoxLayout(issues)
-        il.setContentsMargins(8, 8, 8, 6)
-        self.issue_filter = QtWidgets.QComboBox()
-        self.issue_filter.currentIndexChanged.connect(self._fill_issue_list)
-        self.issue_list = QtWidgets.QListWidget()
-        self.issue_list.setFont(theme.mono_font(8.5))
-        self.issue_list.itemActivated.connect(lambda it: self._jump_to_issue(self.issue_list.row(it)))
-        self.issue_list.itemClicked.connect(lambda it: self._jump_to_issue(self.issue_list.row(it)))
-        hint = QtWidgets.QLabel("]  next     [  previous")
-        hint.setProperty("tone", "muted")
-        il.addWidget(self.issue_filter)
-        il.addWidget(self.issue_list, 1)
-        il.addWidget(hint)
+        self.issues_panel = IssuesPanel()
+        self.issues_panel.jump_requested.connect(self._jump_to_issue)
+        self.issues_panel.count_changed.connect(
+            lambda n: self.issues_btn.setText(f"Issues  {n}" if n else "Issues"))
 
         self.summary_text = QtWidgets.QTextBrowser()
         self.summary_text.setOpenLinks(False)
         self.side = QtWidgets.QFrame()
         self.side.setObjectName("sidePanel")
         self.side_stack = QtWidgets.QStackedLayout(self.side)
-        self.side_stack.addWidget(issues)
+        self.side_stack.addWidget(self.issues_panel)
         self.side_stack.addWidget(self.summary_text)
         self.recording_panel = RecordingPanel(self)
         self.side_stack.addWidget(self.recording_panel)
@@ -870,6 +663,15 @@ class Workspace(QtWidgets.QWidget):
 
     def open_recording(self, path: str, analysis_path: Optional[str] = None) -> None:
         self.player.clear()
+        self._issues_timer.stop()
+        self.issues_panel.set_issues([], [])
+        self.summary_text.clear()
+        self.info_label.clear()
+        self.algo_badge.hide()
+        self.gate_badge.hide()
+        self.stale_badge.hide()
+        self.algo_spans = ()
+        self.disagreements = []
         self._original_envelope = None
         self.gain_editor.clear_recording()
         self.worker.cancel()
@@ -1255,7 +1057,7 @@ class Workspace(QtWidgets.QWidget):
             item.opts["autoDownsampleFactor"] = 1.0
             item.setClipToView(True)
             item.setDownsampling(auto=True, method="peak" if item.opts.get("symbol") is None else "subsample")
-            item.dataBounds = _whole_data_bounds(item)
+            item.dataBounds = whole_data_bounds(item)
 
     def _points_item(self, name: str, x, y, size: float = 5) -> pg.PlotDataItem:
         st = self._styles[name]
@@ -1918,71 +1720,16 @@ class Workspace(QtWidgets.QWidget):
     # Issues panel
     # ─────────────────────────────────────────────────────────────────────
     def _refresh_issues(self) -> None:
-        if self.analysis is None:
-            return
-        issues = [("Defect", d.kind, d.start, d.end, d.message) for d in self.analysis.defects]
-        issues += [("Disagreement", d.kind, d.start, d.end, d.message) for d in self.disagreements]
-        issues.sort(key=lambda r: r[2])
-        self._issues = issues
-        current = self.issue_filter.currentData()
-        counts: Dict[Tuple[str, str], int] = {}
-        for src, kind, *_ in issues:
-            counts[(src, kind)] = counts.get((src, kind), 0) + 1
-        self.issues_btn.setText(f"Issues  {len(issues)}" if issues else "Issues")
-        self.issue_filter.blockSignals(True)
-        self.issue_filter.clear()
-        self.issue_filter.addItem(f"All ({len(issues)})", None)
-        for src in ("Defect", "Disagreement"):
-            n = sum(v for (s, _), v in counts.items() if s == src)
-            self.issue_filter.addItem(f"{src}s ({n})", (src, None))
-            for (s, kind), v in sorted(counts.items()):
-                if s == src:
-                    self.issue_filter.addItem(f"    {kind} ({v})", (s, kind))
-        idx = self.issue_filter.findData(current)
-        self.issue_filter.setCurrentIndex(max(0, idx))
-        self.issue_filter.blockSignals(False)
-        self._fill_issue_list()
+        if self.analysis is not None:
+            self.issues_panel.set_issues(self.analysis.defects, self.disagreements)
 
-    def _filtered_issues(self):
-        f = self.issue_filter.currentData()
-        if not f:
-            return self._issues
-        src, kind = f
-        return [r for r in self._issues if r[0] == src and (kind is None or r[1] == kind)]
-
-    def _fill_issue_list(self) -> None:
-        rows = self._filtered_issues()
-        self.issue_list.setUpdatesEnabled(False)
-        self.issue_list.clear()
-        shown = rows[:5000]
-        self.issue_list.addItems([f"{clock_text(s)}  {kind}: {msg}" for _src, kind, s, _e, msg in shown])
-        if len(rows) > len(shown):
-            self.issue_list.addItem(f"… {len(rows) - len(shown)} more (use ] / [)")
-        self.issue_list.setUpdatesEnabled(True)
-
-    def _jump_to_issue(self, row: int) -> None:
-        rows = self._filtered_issues()
-        if 0 <= row < len(rows):
-            _src, _kind, a, b, msg = rows[row]
-            self.center_on(a, b)
-            self.status.setText(f"{a:.3f}–{b:.3f}s  {msg}")
+    def _jump_to_issue(self, a: float, b: float, message: str) -> None:
+        self.center_on(a, b)
+        self.status.setText(f"{a:.3f}–{b:.3f}s  {message}")
 
     def step_issue(self, direction: int) -> None:
-        rows = self._filtered_issues()
-        if not rows:
-            return
-        t0, t1 = self.view_range()
-        c = (t0 + t1) / 2
-        starts = np.array([r[2] for r in rows])
-        if direction > 0:
-            i = int(np.searchsorted(starts, c + 1e-6, side="right"))
-            i = i if i < len(rows) else 0
-        else:
-            i = int(np.searchsorted(starts, c - 1e-6, side="left")) - 1
-            i = i if i >= 0 else len(rows) - 1
-        self._jump_to_issue(i)
-        if i < self.issue_list.count():
-            self.issue_list.setCurrentRow(i)
+        start, end = self.view_range()
+        self.issues_panel.step(direction, (start + end) / 2)
 
     # ─────────────────────────────────────────────────────────────────────
     # Header / summary
@@ -2005,60 +1752,7 @@ class Workspace(QtWidgets.QWidget):
         self.gate_badge.setToolTip("; ".join(gate.get("reasons") or []))
         self.stale_badge.setVisible(bool(a.stale_reasons))
         self.stale_badge.setToolTip("\n".join(a.stale_reasons) + "\nCtrl+R to re-run" if a.stale_reasons else "")
-        self.summary_text.setHtml(self._summary_html())
-
-    def _summary_html(self) -> str:
-        a = self.analysis
-        bpm = (a.summary or {}).get("bpm") or {}
-        gate = (a.summary or {}).get("gate") or {}
-        hrv = (a.summary or {}).get("hrv") or {}
-        mono = f"font-family:{', '.join(theme.MONO_FONTS)};"  # unquoted: it goes inside quoted attributes
-
-        def card(label: str, value: str, color: str = theme.TEXT) -> str:
-            # QTextDocument styles spans, not divs, inside table cells.
-            return (f"<td bgcolor='{theme.SURFACE_3}'><span style='color:{theme.TEXT_3}'>{label}</span><br>"
-                    f"<span style='{mono} font-size:14pt; color:{color}'>{value}</span></td>")
-
-        def section(title: str, rows: List[Tuple[str, str, bool]]) -> str:
-            body = "".join(
-                f"<tr><td style='color:{theme.TEXT_2}; padding:2px 14px 2px 4px'>{escape(k)}</td>"
-                f"<td style='{mono if is_num else ''} color:{theme.TEXT}; padding:2px 0'>{escape(v)}</td></tr>"
-                for k, v, is_num in rows)
-            return (f"<p style='color:{theme.TEXT_3}; margin:16px 0 4px 4px'>{title}</p>"
-                    f"<table cellspacing='0' cellpadding='0'>{body}</table>")
-
-        fmt = lambda v: f"{v:.1f}" if isinstance(v, (int, float)) else "—"  # noqa: E731
-        cards = "<table width='100%' cellspacing='4' cellpadding='8'><tr>" + "".join((
-            card("Mean BPM", fmt(hrv.get("avg_bpm")), theme.METRIC),
-            card("Range", f"{bpm['min_bpm']:.0f}–{bpm['max_bpm']:.0f}" if bpm else "—"),
-            card("Defects", str(len(a.defects)), theme.TONES["issue"][0] if a.defects else theme.TEXT),
-        )) + "</tr></table>"
-        hrv_rows = [(HRV_LABELS.get(k, k.replace("_", " ").capitalize()), f"{v:.4g}", True) for k, v in hrv.items()]
-        gate_text = "Failed: " + "; ".join(gate.get("reasons") or []) if gate.get("failed") else "Passed"
-        run_rows = [
-            ("Algorithm", a.algorithm_used, False),
-            ("Plausibility gate", gate_text, False),
-            ("Channel", a.channel.capitalize(), False),
-            ("Start BPM", f"{bpm['start_bpm']:.1f}" if bpm else "—", True),
-            ("Start BPM hint", f"{a.start_bpm_hint:g}" if a.start_bpm_hint else "—", True),
-        ]
-        run_rows += [(RUN_SETTING_LABELS.get(k, k.replace("_", " ").capitalize()),
-                      ("On" if v else "Off") if isinstance(v, bool) else f"{v:g}" if isinstance(v, float) else str(v),
-                      isinstance(v, (int, float)) and not isinstance(v, bool))
-                     for k, v in (a.run_settings or {}).items() if k in RUN_SETTING_LABELS]
-        try:
-            created = datetime.fromisoformat(a.created)
-            created_text = f"{created.day} {created:%b %Y, %H:%M}"
-        except (TypeError, ValueError):
-            created_text = str(a.created)
-        file_rows = [
-            ("Recording", Path(self.path).name, False),
-            ("Analysed", created_text, False),
-            ("Status", "Stale: " + "; ".join(a.stale_reasons) if a.stale_reasons else "Current", False),
-            ("Fingerprint", a.fingerprint[:16], True),
-        ]
-        return (f"<body style='color:{theme.TEXT}'>{cards}"
-                + section("HRV", hrv_rows) + section("Run", run_rows) + section("File", file_rows) + "</body>")
+        self.summary_text.setHtml(summary_html(a, self.path))
 
     # ─────────────────────────────────────────────────────────────────────
     # Re-run, context, export

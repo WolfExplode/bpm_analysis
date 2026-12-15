@@ -15,3 +15,22 @@ See [training](../training/README.md) for model fitting and [research](../resear
 The [Springer comparisons](../references/README.md) use these same scoring
 helpers. The heart-rate comparison moved to
 [compare_hr_band.py](../references/springer2015/compare_hr_band.py).
+
+## Checking structural regressions
+
+Run `python benchmarking/state_invariants.py` on the same recordings as the
+baseline. The gate checks file count only, so a matching count cannot confirm
+recording identity. It fails if any defect total or the number of failed
+analyses increases. See the [metric definitions](../tools/README.md).
+
+For a separate corpus, give it its own baseline. For example, from PowerShell
+run these commands before and after a change respectively.
+
+```powershell
+python benchmarking/state_invariants.py inputs --baseline "$env:TEMP/pcg-before.json" --write-baseline
+python benchmarking/state_invariants.py inputs --baseline "$env:TEMP/pcg-before.json"
+```
+
+[Parameter overrides](params.py) use comma-separated `key=value` pairs.
+Set `STATE_PARAM_OVERRIDES` for the structural gate or `BENCH_PARAM_OVERRIDES`
+for the annotated benchmark and CirCor runs.

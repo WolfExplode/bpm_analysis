@@ -38,7 +38,7 @@ if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf-8-s
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
 
 import numpy as np  # noqa: E402
-from pcg.engine.config import DEFAULT_PARAMS  # noqa: E402
+from benchmarking.params import benchmark_params  # noqa: E402
 from pcg import annotation, batch  # noqa: E402
 from pcg.engine import run_analysis  # noqa: E402
 
@@ -445,26 +445,6 @@ def _print_subtotal(label: str, n_files: int, n_s1: int, n_err: int, n_flip: int
     )
 
 
-def _build_params() -> Dict:
-    """DEFAULT_PARAMS plus optional env A/B overrides.
-    BENCH_PARAM_OVERRIDES="key=val,key=val" — read here (not passed) so the values
-    reach spawned worker processes (Windows spawn re-imports this module)."""
-    params = dict(DEFAULT_PARAMS)
-    for item in (s for s in os.environ.get("BENCH_PARAM_OVERRIDES", "").split(",") if s.strip()):
-        k, _, v = item.partition("=")
-        k, v = k.strip(), v.strip()
-        if not k:
-            continue
-        if v.lower() in ("true", "false"):
-            params[k] = v.lower() == "true"
-        else:
-            try:
-                params[k] = float(v)
-            except ValueError:
-                params[k] = v
-    return params
-
-
 # Worker globals: params built once per process, not pickled per task.
 _W_PARAMS: Optional[Dict] = None
 _W_SAMPLE_RATE: int = 600
@@ -472,7 +452,7 @@ _W_SAMPLE_RATE: int = 600
 
 def _init_worker() -> None:
     global _W_PARAMS, _W_SAMPLE_RATE
-    _W_PARAMS = _build_params()
+    _W_PARAMS = benchmark_params()
     _W_SAMPLE_RATE = int(_W_PARAMS.get("preprocess_target_sample_rate", 600))
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -491,7 +471,7 @@ def _score_one(task: Tuple[str, str, str]) -> Dict:
     if not manual_segments:
         return {"subdir": subdir, "file": wav_name, "skip": "empty labels"}
 
-    params = _W_PARAMS if _W_PARAMS is not None else _build_params()
+    params = _W_PARAMS if _W_PARAMS is not None else benchmark_params()
     sample_rate = _W_SAMPLE_RATE
     start_bpm = _extract_start_bpm(wav_path)
 
