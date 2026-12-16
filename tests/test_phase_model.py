@@ -1,6 +1,7 @@
 import numpy as np
 
 from pcg.engine.correction import _frequent_s1_noise_overlap
+from pcg.engine.frame_model import peak_features
 from pcg.engine.phase_model import phase_features
 from pcg.engine.sound_classifier import _combine_phase_scores, _model, _tree_scores
 
@@ -16,11 +17,12 @@ def test_phase_features_preserve_direction_and_clip_at_edges():
     np.testing.assert_array_equal(features[0, :9], 0)
     np.testing.assert_array_equal(features[:, 9], [1, 0, 1, 0, 1, 0])
     assert np.isfinite(features).all()
+    evidence = peak_features(times, probs)
     phase = _tree_scores(features, _model("phase_model.npz"))
     assert np.isfinite(phase).all()
-    np.testing.assert_allclose(_combine_phase_scores(times, spectra, probs, np.zeros(6)), 0.75 * phase)
+    np.testing.assert_allclose(_combine_phase_scores(times, spectra, evidence, np.zeros(6)), 0.75 * phase)
     strong = np.array([12., -12.] * 3)
-    np.testing.assert_array_equal(_combine_phase_scores(times, spectra, probs, strong), strong)
+    np.testing.assert_array_equal(_combine_phase_scores(times, spectra, evidence, strong), strong)
 
 
 def test_frequent_noise_overlap_uses_sound_count_and_exempts_initial_window():

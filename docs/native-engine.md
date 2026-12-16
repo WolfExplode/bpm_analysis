@@ -5,6 +5,21 @@ curve to evaluate candidate pairs and Lone S1 beats. Its trained models
 refine the candidates before Pass 3 builds and corrects the state timeline.
 The [engine defaults](../pcg/engine/config.py) control all three passes.
 
+## Where Pass 2 makes decisions
+
+1. The heuristic classifier proposes S1s and S1/S2 pairs. Timing and prominence
+   each adjust pair confidence using the same signed multiplier rule. Their
+   expected values and thresholds remain separate.
+2. With the learned classifier enabled, `score_s1_candidates` computes one score
+   per candidate. It measures frame evidence once for the final candidate list
+   and shares it across the S1 trees, direct frame adjustment and phase trees.
+   The [frame prior experiment](../research/frame_prior.py) uses this same function
+   for its native scores.
+3. `_decode_cycles` chooses a sequence from those scores. A high score alone
+   does not guarantee selection. `refine_s1_candidates` then assigns observed
+   S2s inside the selected cycles. If there are too few candidates or the
+   decoder selects fewer than two S1s, the heuristic decisions stand.
+
 ## S1 classification
 
 The native detector refines S1 candidates using a bundled gradient-boosted classifier
@@ -70,3 +85,8 @@ for the training split, ablation and remaining failure cases. See the
 the individual passes, single-model alternatives and the verified implementation cleanup.
 The [unified classifier follow-up](../research/reports/local-s1.md) evaluates local timing
 and acoustic templates on exercise, irregular rhythms and tempo changes.
+The [single-classifier benchmark](../research/reports/unified-check.md) compares
+the current engine with three alternatives on manual S1 and S2 labels, public
+recordings and exercise data.
+The [phase benchmark](../research/reports/unified-phase.md) repeats the comparison
+after the withdrawal of one annotation and measures S1/S2 swaps directly.

@@ -117,10 +117,16 @@ def test_shared_pair_adjustment_handles_asymmetric_ramps_and_clamps():
 
     values = [0, 2, 3, 4, 5, 7, 9, 12, 16]
     results = [_pair_adjustment(v, 5, 3, 9, 1, 15, 0.2, 0.6) for v in values]
-    np.testing.assert_allclose(results, [
-        (0, 0.6), (0, 0.3), (0, 0), (0.1, 0), (0.2, 0),
-        (0.1, 0), (0, 0), (0, 0.3), (0, 0.6),
-    ])
+    np.testing.assert_allclose(results, [-0.6, -0.3, 0, 0.1, 0.2, 0.1, 0, -0.3, -0.6])
+
+
+@pytest.mark.parametrize("change, expected", [(0.4, 1.0), (0, 0.8), (-0.25, 0.6), (-1.2, 0)])
+def test_pair_confidence_trace_matches_clamped_score(change, expected):
+    from pcg.engine.confidence_engine import _adjust_pair_confidence
+
+    score, trace = _adjust_pair_confidence(0.8, change, "Timing", "measured")
+    assert score == pytest.approx(expected)
+    assert trace["result"] == score
 
 
 def test_pair_history_keeps_distinct_timing_and_prominence_windows():

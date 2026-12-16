@@ -35,8 +35,8 @@ def training_row(task):
     spans = circor.load_tsv(labels)
     rows = []
 
-    def collect(times, spectra, probabilities, scores):
-        features = phase_features(times, spectra, probabilities)
+    def collect(times, spectra, evidence, scores):
+        features = phase_features(times, spectra, evidence=evidence)
         rows.append(labeled_candidates(times, features, spans))
         return scores
 

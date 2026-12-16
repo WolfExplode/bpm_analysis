@@ -117,7 +117,7 @@ def variants(path, names):
         if direct or (single and not name.endswith("_adjust")):
             boost = 0
 
-        def classify(peaks, env, sr, seeds, probabilities):
+        def classify(peaks, env, sr, seeds, probabilities, evidence):
             if single:
                 model_name = "independent" if name.startswith("independent") else "unified"
                 if name.endswith("context") or name in LOCAL:
@@ -134,9 +134,9 @@ def variants(path, names):
                 return scores[key]
             key = (peaks.tobytes(), seeds.tobytes(), probabilities is None)
             if key not in scores:
-                scores[key] = original(peaks, env, sr, seeds, probabilities)
+                scores[key] = original(peaks, env, sr, seeds, probabilities, evidence)
             if direct:
-                p = fm.peak_features(peaks / sr, probabilities)
+                p = evidence
                 delta = {
                     "contrast": p[:, 0] - p[:, 1],
                     "linear": 2 * p[:, 0] - 1,
@@ -145,7 +145,7 @@ def variants(path, names):
                 return scores[key] + delta
             return scores[key]
 
-        def combine(times, features, probabilities, original_scores):
+        def combine(times, features, evidence, original_scores):
             if single or name in ("no_phase", "trees_only"):
                 return original_scores
             weight = np.clip((11 - np.mean(np.abs(original_scores))) / 5, 0, 0.75)
@@ -157,7 +157,7 @@ def variants(path, names):
                 return original_scores
             key = times.tobytes()
             if key not in phase:
-                x = sc.phase_features(times, features, probabilities)
+                x = sc.phase_features(times, features, evidence=evidence)
                 phase[key] = sc._tree_scores(x, sc._model("phase_model.npz"))
             return original_scores + weight * (phase[key] - original_scores)
 

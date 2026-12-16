@@ -198,25 +198,29 @@ def _contractility_expected_ratio_bpm(bpm: float, params: Dict) -> float:
 
 
 def _pair_adjustment(value, expected, low, high, minimum, maximum, boost, penalty):
-    """Return (boost, penalty) for a measurement relative to its expected value.
-
-    The boost peaks at the expected value and reaches zero at low and high.
-    Beyond those points the penalty rises to its cap at minimum and maximum.
-    """
+    """Signed change: peak boost at expected, zero at low/high, capped penalties outside."""
     def ramp(distance, span):
         return float(np.clip(distance / span, 0, 1)) if span > 1e-9 else 0.0
 
     if value < minimum:
-        return 0.0, penalty
+        return -penalty
     if value < low:
-        return 0.0, penalty * ramp(low - value, low - minimum)
+        return -penalty * ramp(low - value, low - minimum)
+    if value <= expected:
+        return boost * ramp(value - low, expected - low)
     if value <= high:
-        if value <= expected:
-            return boost * ramp(value - low, expected - low), 0.0
-        return boost * ramp(high - value, high - expected), 0.0
+        return boost * ramp(high - value, high - expected)
     if value <= maximum:
-        return 0.0, penalty * ramp(value - high, maximum - high)
-    return 0.0, penalty
+        return -penalty * ramp(value - high, maximum - high)
+    return -penalty
+
+
+def _adjust_pair_confidence(confidence, change, step, detail):
+    """Apply a relative change and describe the same multiplier in the confidence trace."""
+    factor = 1.0 + change
+    confidence = max(0.0, min(1.0, confidence * factor))
+    effect = f"{change:+.2f} (×{factor:.2f})" if change else "no change"
+    return confidence, {"step": step, "detail": f"{detail} → {effect}", "result": confidence}
 
 
 def adjust_confidence_with_contractility(
@@ -269,26 +273,15 @@ def adjust_confidence_with_contractility(
     R1 = expected_ratio * (1.0 + a_high)
     R2 = expected_ratio * (1.0 + r_high)
 
-    contractility_boost, contractility_penalty = _pair_adjustment(
+    change = _pair_adjustment(
         actual_ratio, expected_ratio, L1, R1, L2, R2, boost_max, penalty_max
     )
-
-    confidence = base_confidence
-    if contractility_boost > 0:
-        confidence = min(1.0, confidence * (1.0 + contractility_boost))
-    if contractility_penalty > 0:
-        confidence = max(0.0, confidence * (1.0 - contractility_penalty))
 
     detail = (
         f"S1={s1_prominence:.3f}, S2={s2_prominence:.3f}, S1/S2={actual_ratio:.2f} "
         f"(expected {expected_ratio:.2f} from {expected_source})"
     )
-    if contractility_boost > 0:
-        detail += f", boost +{contractility_boost:.2f} (×{(1.0 + contractility_boost):.2f})"
-    elif contractility_penalty > 0:
-        detail += f", penalty -{contractility_penalty:.2f} (×{(1.0 - contractility_penalty):.2f})"
-
-    return confidence, {"step": "Contractility", "detail": detail, "result": confidence}
+    return _adjust_pair_confidence(base_confidence, change, "Contractility", detail)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -563,29 +556,16 @@ class PairingEngine:
         left_ramp_start = expected_s1_s2 * (1.0 - zero_crossing_fraction)   # below this: left penalty ramp
         right_ramp_start = expected_s1_s2 * (1.0 + zero_crossing_fraction)  # above this: right penalty ramp
 
-        interval_v_boost, interval_v_penalty = _pair_adjustment(
+        change = _pair_adjustment(
             interval_sec, expected_s1_s2, left_ramp_start, right_ramp_start,
             short_cutoff, long_ramp_end, v_boost_max, v_penalty_max,
         )
 
-        # Always show actual vs expected interval on hover (even when no penalty/boost)
-        interval_base_detail = f"{interval_sec:.3f}s (expected {expected_s1_s2:.3f}s from {expected_s1_s2_source})"
-        if interval_v_penalty > 0:
-            confidence *= max(0.0, 1.0 - interval_v_penalty)
-            steps.append({
-                "step": "Systole (S1→S2) interval",
-                "detail": f"{interval_base_detail}. Too far → -{interval_v_penalty:.2f} (×{(1.0 - interval_v_penalty):.2f})",
-                "result": confidence,
-            })
-        elif interval_v_boost > 0:
-            confidence = min(1.0, confidence * (1.0 + interval_v_boost))
-            steps.append({
-                "step": "Systole (S1→S2) interval",
-                "detail": f"{interval_base_detail}. Near expected → +{interval_v_boost:.2f} (×{(1.0 + interval_v_boost):.2f})",
-                "result": confidence,
-            })
-        else:
-            steps.append({"step": "Systole (S1→S2) interval", "detail": f"{interval_base_detail} → no change", "result": confidence})
+        confidence, interval_step = _adjust_pair_confidence(
+            confidence, change, "Systole (S1→S2) interval",
+            f"{interval_sec:.3f}s (expected {expected_s1_s2:.3f}s from {expected_s1_s2_source})",
+        )
+        steps.append(interval_step)
 
         # --- Forward-Looking Contextual Penalty ---
         # If pairing systole (S1→S2) causes the next S2→S1 transition to be implausible, penalize it.

@@ -109,12 +109,10 @@ def detect(raw, env, sr, probs, spec, variants):
                 features = context_features(peaks, env, sr, peaks[:0], probs, spec)
                 context = sc._tree_scores(features, study_model("independent_context"))
             if name != "context" and native is None:
-                base = sc.classify_sounds(peaks, env, sr, peaks[:0], probs)
-                prob = np.clip(fm.peak_features(times, probs)[:, 0], 1e-3, 1 - 1e-3)
-                limit = DEFAULT_PARAMS["s1_frame_evidence_clip"]
-                base += DEFAULT_PARAMS["s1_frame_evidence_weight"] * np.clip(np.log(prob / (1 - prob)), -limit, limit)
-                base += fm.recording_evidence(times, spec, probs)
-                native = sc._combine_phase_scores(times, spec, probs, base)
+                native = sc.score_s1_candidates(
+                    peaks, env, sr, peaks[:0], probs, spec,
+                    DEFAULT_PARAMS["s1_frame_evidence_weight"], DEFAULT_PARAMS["s1_frame_evidence_clip"],
+                )
             if name == "raw_boost":
                 scores = native + support
             elif name == "raw_center":

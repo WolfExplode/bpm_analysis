@@ -1,5 +1,9 @@
 # Detector experiments
 
+> **Local annotation quality.** The annotator checked only S1. S2 timings in
+> the local manual recordings are inaccurate. Treat manual S2 scores and
+> S1/S2 swap counts as exploratory. Use CirCor for S2 timing comparisons.
+
 Run study modules from the repository root with `python -m research.<module>`.
 The reports include commands, data requirements and result tables. Some
 experiments depend on cached predictions from earlier training runs. The

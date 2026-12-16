@@ -57,11 +57,11 @@ def _rhythm_features(times, level, incumbent, shape):
     return features
 
 
-def sound_features(peaks, envelope, sample_rate, first_sounds, frame_probs=None):
+def sound_features(peaks, envelope, sample_rate, first_sounds, frame_probs=None, *, evidence=None):
     """One feature row per chronological candidate, using seconds and relative amplitudes.
 
-    The last columns are frame-model evidence (see frame_model.peak_features); they are NaN
-    when no frame probabilities are given, and the trees route NaN by their learned default.
+    The last columns use precomputed peak evidence when supplied. Otherwise
+    derive them from frame probabilities, or use NaN for missing frames.
     """
     peaks = np.asarray(peaks, dtype=np.int64)
     signal = np.asarray(envelope)
@@ -92,7 +92,9 @@ def sound_features(peaks, envelope, sample_rate, first_sounds, frame_probs=None)
         shape.append(np.log((signal[pos] + floor) / (amplitude + floor)))
     features.extend(shape)
     features.extend(_rhythm_features(times, level, incumbent, np.column_stack(shape)))
-    features.extend(peak_features(times, frame_probs).T)
+    if evidence is None:
+        evidence = peak_features(times, frame_probs)
+    features.extend(evidence.T)
     return np.column_stack(features)
 
 
@@ -102,9 +104,9 @@ def _model(filename="s1_classifier.npz"):
         return {name: data[name] for name in data.files}
 
 
-def classify_sounds(peaks, envelope, sample_rate, first_sounds, frame_probs=None):
+def classify_sounds(peaks, envelope, sample_rate, first_sounds, frame_probs=None, evidence=None):
     """Predict S1 log odds with the trained additive ensemble of shallow trees."""
-    features = sound_features(peaks, envelope, sample_rate, first_sounds, frame_probs)
+    features = sound_features(peaks, envelope, sample_rate, first_sounds, frame_probs, evidence=evidence)
     return _tree_scores(features, _model())
 
 
@@ -132,12 +134,12 @@ def _tree_scores(features, model):
     return scores
 
 
-def _combine_phase_scores(times, spectra, probabilities, scores):
+def _combine_phase_scores(times, spectra, evidence, scores):
     """Trust the spectral phase model most when the original classifier is uncertain."""
     weight = np.clip((11 - np.mean(np.abs(scores))) / 5, 0.0, 0.75)
     if weight == 0:
         return scores
-    features = phase_features(times, spectra, probabilities)
+    features = phase_features(times, spectra, evidence=evidence)
     phase = _tree_scores(features, _model("phase_model.npz"))
     return scores + weight * (phase - scores)
 
@@ -216,6 +218,21 @@ def frame_candidates(peaks, envelope, sample_rate, frame_probs, threshold):
     return np.asarray(added, dtype=np.intp)
 
 
+def score_s1_candidates(peaks, envelope, sample_rate, first_sounds, frame_probs,
+                        frame_spectra, evidence_weight, evidence_clip):
+    """Return the log odds used by the decoder, sharing one frame measurement per peak."""
+    times = peaks / float(sample_rate)
+    evidence = peak_features(times, frame_probs)
+    scores = classify_sounds(peaks, envelope, sample_rate, first_sounds, frame_probs, evidence)
+    if frame_probs is not None and evidence_weight:
+        s1 = np.clip(evidence[:, 0], 1e-3, 1 - 1e-3)
+        scores = scores + evidence_weight * np.clip(np.log(s1 / (1 - s1)), -evidence_clip, evidence_clip)
+    if frame_spectra is not None and frame_probs is not None:
+        scores = scores + recording_evidence(times, frame_spectra, frame_probs)
+        scores = _combine_phase_scores(times, frame_spectra, evidence, scores)
+    return scores
+
+
 def refine_s1_candidates(raw_peaks, envelope, sample_rate, first_sounds, pairs, frame_probs=None,
                          candidate_threshold=1.0, evidence_weight=0.0, evidence_clip=np.inf,
                          frame_spectra=None):
@@ -231,14 +248,9 @@ def refine_s1_candidates(raw_peaks, envelope, sample_rate, first_sounds, pairs, 
         peaks = np.union1d(peaks, extra).astype(np.intp)
     if len(peaks) < 4:
         return None
-    scores = classify_sounds(peaks, envelope, sample_rate, first_sounds, frame_probs)
-    if frame_probs is not None and evidence_weight:
-        s1 = np.clip(peak_features(peaks / float(sample_rate), frame_probs)[:, 0], 1e-3, 1 - 1e-3)
-        scores = scores + evidence_weight * np.clip(np.log(s1 / (1 - s1)), -evidence_clip, evidence_clip)
     times = peaks / float(sample_rate)
-    if frame_spectra is not None and frame_probs is not None:
-        scores = scores + recording_evidence(times, frame_spectra, frame_probs)
-        scores = _combine_phase_scores(times, frame_spectra, frame_probs, scores)
+    scores = score_s1_candidates(peaks, envelope, sample_rate, first_sounds, frame_probs,
+                                 frame_spectra, evidence_weight, evidence_clip)
     selected = peaks[_decode_cycles(times, scores)]
     if len(selected) < 2:
         return None

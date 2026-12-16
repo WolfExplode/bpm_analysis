@@ -20,7 +20,7 @@ pcg/
   engine/        the algorithm: PCG audio in, beats / states / BPM out (pure computation)
   recording.py   Recording identity (fingerprint of the decoded audio), audio loading, channels
   analysis.py    Analysis files: the saved result of one run, kept in the library folder
-  annotation.py  Annotations: hand-verified S1 / S2 / noisy / no heartbeat audio spans (the ground truth)
+  annotation.py  Annotations: S1 / S2 / noisy / no heartbeat audio spans
   batch.py       run queue, BPM filename tags
   cli.py         python -m pcg analyze / inspect / export / rename
   app/           the desktop app: run screen + workspace
@@ -39,6 +39,10 @@ See the [project guide](docs/README.md) for the repository layout, [evaluation](
 - **Annotations** are `<recording>.annotation.json` next to the recording. For recordings inside a
   protected folder (default `inputs/`), Save As starts in the last folder used to save or open labels.
   It falls back to Downloads when that folder is unavailable.
+
+> **Local annotation quality.** The annotator checked only S1. S2 timings in
+> the local manual recordings are inaccurate. Treat manual S2 scores and
+> S1/S2 swap counts as exploratory. Use CirCor for S2 timing comparisons.
 
 ## Configuration
 [Engine defaults](pcg/engine/config.py) are grouped by purpose.

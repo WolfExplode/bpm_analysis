@@ -4,6 +4,36 @@ from pcg.engine import sound_classifier
 from pcg.engine.frame_model import recording_evidence
 
 
+def test_decoder_shares_frame_evidence_across_both_models(monkeypatch):
+    from unittest.mock import Mock
+    from pcg.engine import phase_model
+
+    peaks = np.array([0, 25, 80, 105, 160, 185])
+    probs = np.zeros((186, 3))
+    probs[peaks, 1] = [0.9, 0.1] * 3
+    probs[peaks, 2] = 1 - probs[peaks, 1]
+    spectra = np.ones((186, 29))
+    measure = Mock(wraps=sound_classifier.peak_features)
+    monkeypatch.setattr(sound_classifier, "peak_features", measure)
+    monkeypatch.setattr(phase_model, "peak_features", measure)
+    models = []
+
+    def predict(features, model):
+        models.append(features)
+        return np.zeros(len(peaks))
+
+    monkeypatch.setattr(sound_classifier, "_tree_scores", predict)
+    scores = sound_classifier.score_s1_candidates(
+        peaks, np.ones(186), 100, peaks[::2], probs, spectra, 2.0, 1.0,
+    )
+    measure.assert_called_once()
+    base, phase = models
+    np.testing.assert_array_equal(base[:, -7:-5], probs[peaks, 1:])
+    np.testing.assert_array_equal(phase[:, 9:11], probs[peaks, 1:])
+    # Clipped frame odds contribute ±2 before the 75% phase blend.
+    np.testing.assert_allclose(scores, [0.5, -0.5] * 3)
+
+
 def test_recording_templates_and_learned_delay():
     first = np.arange(20, 620, 100)
     features = np.zeros((700, 2))

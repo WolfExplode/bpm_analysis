@@ -4,7 +4,7 @@ import numpy as np
 from .frame_model import FRAME_RATE, peak_features
 
 
-def phase_features(times, spectra, probabilities):
+def phase_features(times, spectra, probabilities=None, *, evidence=None):
     """Compare candidate timing, spectral shape and frame evidence across nearby cycles."""
     frames = np.rint(times * FRAME_RATE).astype(int)
     idx = np.arange(len(times))
@@ -16,7 +16,9 @@ def phase_features(times, spectra, probabilities):
     bands = [np.column_stack([a.mean(axis=1) for a in np.array_split(x, 3, axis=1)])
              for x in (centre, sample(np.arange(-8, -3)), sample(np.arange(4, 9)))]
     shape = np.column_stack(bands)
-    evidence = peak_features(times, probabilities)[:, :2]
+    if evidence is None:
+        evidence = peak_features(times, probabilities)
+    evidence = evidence[:, :2]
     features = [shape, evidence]
     aligned = np.clip(idx[:, None] + np.arange(-6, 7, 2), 0, len(idx) - 1)
     contrast = np.column_stack((shape, evidence))

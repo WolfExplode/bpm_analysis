@@ -81,6 +81,20 @@ favor either version.
   still start when half their configured window is available, rounded down
   with a minimum of one pair. Older settings files may produce stale-key warnings.
 
+## Shared candidate scoring, 2026-12-15
+
+We compared the default engine at `22ce062` with the shared scoring implementation
+on all 106 WAV files with matching manual annotation files in `inputs`. The engine
+ran on audio alone. We compared predictions directly, without rescoring annotations.
+All files matched exactly on final S1 samples, S1/S2 pairs, state names and boundary
+samples, final peak labels and label scores, the Pass 1 BPM curve, BPM summary and
+metrics. This check excludes tooltip text and boundary metadata. Timing and
+prominence traces now use the same signed adjustment format.
+
+The decoder still receives all three uses of frame evidence. Computing the candidate
+features once removes repeated measurement without changing their weights. This
+comparison does not measure speed or establish the benefit of any individual model.
+
 ## Accuracy tradeoffs
 
 S1 micro-F1 in percent at ±100 ms. Group F is included in PhysioNet.
