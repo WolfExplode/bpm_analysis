@@ -1,5 +1,8 @@
 # Pipeline performance optimization
 
+> **Archived.** These timings predate the learned models. For a later paired
+> timing run, see the [S1 study](../../research/reports/s1-ablation.md).
+
 Goal: cut pipeline execution time (GPU or otherwise), within reason, stopping when
 returns no longer justify the risk. Method: profile first, change the biggest safe
 hotspot, verify the CirCor benchmark stays **bit-identical** (F1 80.1%) and unit

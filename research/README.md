@@ -6,6 +6,11 @@ experiments depend on cached predictions from earlier training runs. The
 [training extra](../training/README.md) covers model fitting. Configure the
 [dataset root](../benchmarking/README.md#dataset-locations) before running studies.
 
+Compare variants within the same study. Manual annotations changed between
+the [local S1 study](reports/local-s1.md), [Pass 3 checks](reports/pass3-ablation.md)
+and [short-cycle study](reports/short-cycles.md). Their production scores can
+differ even when the detector makes identical predictions.
+
 | Study | Modules | Results |
 | --- | --- | --- |
 | S1 detection | `cache_s1_study`, `verify_s1_study`, `ablate_s1`, `fit_ablation`, `summarize_s1_study` | [S1 ablations](reports/s1-ablation.md), [Pass 3](reports/pass3-ablation.md) |

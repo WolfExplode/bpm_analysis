@@ -4,7 +4,7 @@
 improved overall S1 F1, but missed more beats and added more false positives
 inside both kinds of difficult interval. The prior [directional timing
 experiment](transition.md) describes the simplified detector. These runs use
-the latest manual references, including another change to 0336. No recording
+105 manual recordings with another annotation change to 0336. No recording
 was excluded for suspected annotation issues.
 
 ## Paired results

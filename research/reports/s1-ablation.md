@@ -1,5 +1,9 @@
 # Which S1 detection stages earn their place?
 
+The 35 configurations below used earlier manual annotations. The later
+[short-cycle study](short-cycles.md) tests a different simplified detector
+and breaks down errors during tempo changes and irregular rhythms.
+
 We compared 35 configurations on the same 3,945 recordings with 158,017 acoustic S1
 references. The [full results](s1-ablation.csv) include both tolerances, every group,
 misses, extras, possible phase flips and counts of improved and regressed recordings.

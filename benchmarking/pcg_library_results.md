@@ -1,5 +1,8 @@
 # Recording adaptation on the PCG library
 
+This comparison predates the supplemental phase classifier. For results with
+that classifier enabled, see [phase discrimination](../docs/benchmarks/phase-discrimination.md).
+
 Run from the repository root with the library checked out alongside this repository.
 Both commands emit per-recording counts. The only ablation is zeroing recording_evidence.
 No model training or parameter tuning was performed.

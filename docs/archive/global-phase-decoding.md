@@ -1,5 +1,8 @@
 # Holistic feature: confidence-gated global phase decoding
 
+> **Archived.** The decoder and configuration described here have been retired.
+> See the [native engine](../native-engine.md) for how phase is decided today.
+
 Goal: add one feature that makes the segmenter more *holistic* (whole-recording
 reasoning) and raises the CirCor benchmark, without regressing the native corpus.
 

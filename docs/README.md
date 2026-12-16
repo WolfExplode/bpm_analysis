@@ -28,6 +28,10 @@ For installation, controls, and CLI commands, start with the [user guide](../REA
 
 See the [benchmark guide](../benchmarking/README.md) for evaluation commands and the [research index](../research/README.md) for experimental results.
 
-- [CirCor optimization log](benchmarks/circor-optimization.md)
-- [Confidence-gated phase decoding](benchmarks/global-phase-decoding.md)
-- [Pipeline performance measurements](benchmarks/performance.md)
+- [Frame evidence in the decoder](benchmarks/frame-evidence-decoding.md) and [EPHNOGRAM training](benchmarks/ephnogram-training.md)
+- [Phase discrimination on held-out CirCor subjects](benchmarks/phase-discrimination.md)
+- [Pass 3 simplification checks](../research/reports/pass3-ablation.md) and [short-cycle and irregular rhythm results](../research/reports/short-cycles.md)
+- [Dataset coverage and exclusions](benchmarks/pcg-expansion.md)
+
+The [early CirCor experiments](archive/circor-optimization.md), [global phase decoder](archive/global-phase-decoding.md)
+and [early runtime measurements](archive/performance.md) document the older timing-based detector.

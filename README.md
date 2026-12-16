@@ -169,8 +169,8 @@ in time no Annotation span covers, as unscored rather than as errors. An unmatch
 **No heartbeat audio** span counts as an extra detection. Neither kind of span
 contributes an S1-to-S1 interval to the annotation BPM calculation.
 
-**Invariant gate** — `python benchmarking/state_invariants.py` (no ground truth needed; see
-[tools/README.md](tools/README.md)).
+**Invariant gate** — [Compare structural defects on the same recordings](benchmarking/README.md#checking-structural-regressions)
+without manual annotations.
 
 ## Blender CSV workflow
 

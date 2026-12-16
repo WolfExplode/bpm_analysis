@@ -1,5 +1,9 @@
 # Frame-model evidence in the S1 sequence decoder
 
+This experiment used a frame model trained only on manual recordings.
+See [EPHNOGRAM training](ephnogram-training.md) for the follow-up with exercise
+data and [phase discrimination](phase-discrimination.md) for the later CirCor split.
+
 The frame model (`pcg/engine/frame_model.py`) already fed the S1 classifier through
 peak features. Scored alone on CirCor, with plain peak-picking, it beat the full engine:
 F1 at 60 ms was 91.1% against 90.3%. The two fail on different recordings. On the
@@ -44,9 +48,6 @@ against a 0.77 s rhythm.
 | **1 (shipped)** | **92.5%** | **99.56%** | **38** |
 | 2 | 93.1% | 99.46% | 60 |
 | none, weight 1 | 93.1% | 99.31% | 88 |
-
-The frame model was trained only on the manual corpus. Training it on more varied
-recordings should reduce confident mistakes like subject 9's and let the cap rise.
 
 ## Manual-corpus scoring
 

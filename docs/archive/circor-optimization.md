@@ -1,10 +1,9 @@
 # CirCor benchmark optimization log
 
-> **STATUS: LOCKED at F1 80.1% @60ms** (from 63.9% baseline, +16.2 pts; native
-> benchmark improved 2.9%→2.5%). 90% target deferred — it requires acoustic
-> S1/S2 discrimination (classifier-layer work with native-corpus regression
-> risk), a scope explicitly declined for now. Two changes shipped: global phase
-> swap + subset-DP phase decoder.
+> **Archived.** This timing-based detector predates the learned acoustic models.
+> The 80.1% result and configuration below describe that version only.
+> See [phase discrimination](../benchmarks/phase-discrimination.md) for the later
+> evaluation on held-out CirCor subjects.
 
 Goal: push CirCor S1 segmentation **F1 ≥ 90%** (Springer HSMM ≈ 97.4% Se).
 Metric: per-beat Se/PPV/F1 @60 ms (literature standard). See

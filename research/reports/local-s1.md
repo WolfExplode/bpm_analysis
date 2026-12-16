@@ -1,5 +1,8 @@
 # Can one classifier replace the S1 scoring heuristics?
 
+This comparison used earlier manual annotations. See the [short-cycle
+follow-up](short-cycles.md) for a later classifier and revised references.
+
 **Keep the current detector.** Local timing and spectral templates reduced the
 previous unified model's manual error surplus from 138 to 5. Retaining the old S2
 pairs saved another 16 errors. But the apparent win came from the 53 files used in

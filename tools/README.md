@@ -57,28 +57,21 @@ python tools/inspect_region.py "inputs/.../file.wav" --at 5.65  # a window
 python tools/inspect_region.py "inputs/.../file.wav" --from 5.0 --to 6.2
 ```
 
-## Invariant gate (the point of all this)
+## Invariant gate
 
-These detectors exist because the Pass 3 algorithm never enforces the invariants
-they check — so a change can trade accuracy for structural breakage invisibly
-(exactly how the reverted overlap fix newly broke 16 files into S1/S2 swaps).
+A change can improve S1 accuracy while introducing inconsistent state
+boundaries or labels. The gate checks these defects independently.
 
 [`benchmarking/state_invariants.py`](../benchmarking/state_invariants.py) runs the
 pipeline once per file and applies **all four** detectors, aggregates the totals,
-and fails if any defect total or the pipeline error count exceeds the committed
+and fails if any defect total or the pipeline error count exceeds the selected
 baseline. Exit code 2 means no WAVs, no successful analyses, or a different file
 count. A run with no successful analyses cannot replace the baseline. The gate
 needs no ground truth (unlike `run_benchmark.py`, which scores against Annotations). Run it before/after any
-change to Pass 3:
-
-```
-python benchmarking/state_invariants.py                 # compare to baseline -> exit 1 on regression
-python benchmarking/state_invariants.py --write-baseline  # re-bless after an intended change
-python benchmarking/state_invariants.py "inputs/Difficulty 3" -j 8
-```
+change to Pass 3 using the [paired run instructions](../benchmarking/README.md#checking-structural-regressions).
 
 Metrics: `overlaps_gap_rebuild`, `overlaps_edge_paint`, `coverage_desync_runs`,
-`seq_missing_s1`, `seq_bad_transition`, `swap_mismatches`. Baseline lives at
+`seq_missing_s1`, `seq_bad_transition`, `swap_mismatches`. The historical baseline lives at
 `benchmarking/state_invariants_baseline.json`.
 
 ## Missing S1 state (state-sequence violation)
@@ -93,12 +86,8 @@ Each state has exactly one legal successor. When the boundary list breaks the
 cycle the most visible case is **`diastole -> S2`**: an S2 band sits where an S1
 cycle belongs, so the strip appears to be **missing the S1 state** at a beat — even
 though the dense `pass3_state_labels` and the boundary list agree with each other
-(so neither the overlap nor the coverage check sees it). The S2 itself is correctly
-placed; what is absent is the S1 (and systole) span that should precede it.
-
-Confirmed on `#49 …RSA…` at 5.65s and 15.98s (`diastole -> S2`), matching the
-reported playhead. A clean recording (`Control`) shows the perfect 4-cycle with
-zero violations.
+(so neither the overlap nor the coverage check sees it). Use the peak/state check to distinguish
+a swapped label from a missing span.
 
 ### Files
 
@@ -123,27 +112,12 @@ Both `scan_sequence.py` and `scan_overlaps.py` run the pipeline across files in 
 give real speedup). Defaults to `CPU count - 1` workers; override with
 `--jobs N` (`-j N`), or `--jobs 1` for serial debugging.
 
-### Root-cause notes (confirmed mechanism — not yet fixed)
+### Historical example
 
-Correlating the three strips with `inspect_region.py` + `pcg/engine/defects/peak_state.py`
-shows the `diastole -> S2` is **not** a missing S1 nor a noise peak landing in S2.
-It is a **regional S1<->S2 label swap**:
-
-- On `#49 …RSA…` the Noise peaks (e.g. 5.13 / 5.26 / 5.44s) correctly fall inside
-  the long `diastole`; the noise strip marks that span `quiet`. The S2 band at 5.65s
-  does **not** sit on a noise peak — it sits on peak 3409, classified **S1 (Paired)**.
-- The peak/state detector finds 30 mismatches in that file: S1 peaks under **S2**
-  bands and S2 peaks under **S1** bands, alternating, in sustained runs (e.g. 16–22s).
-  Geometry is right (band centred on its peak); only the **name** is swapped. At an
-  S1 peak the band is named S2, so the strip looks like it is missing the S1 state
-  and the sequence reads `diastole -> S2`.
-- The swap is **regional**, not whole-recording, so it is *not* the global
-  inversion fix in `correction._…global_phase…` (that relabels everything
-  uniformly). The local mechanism that flips S1/S2 for these cycles is the next
-  thing to pin down.
-
-The fix is therefore about correct S1/S2 *labelling* for these cycles, not about
-adding a missing span.
+An earlier run on `#49 ...RSA...` showed `diastole -> S2` at 5.65 s.
+Peak 3409 was labelled S1 (Paired) under an S2 band. The 30 mismatches
+included alternating swaps from 16 to 22 s. Check the local labels with
+`inspect_region.py` before concluding that a beat is missing.
 
 ## Overlapping cardiac states
 
@@ -178,35 +152,13 @@ Exit code is `1` when any file has overlaps, else `0` (handy in CI / a guard tes
 
 Each record has `kind`:
 
-- **`gap_rebuild`** — at least one of the two overlapping spans carries a
-  `rebuild_source` of `gap_insert` or `noise_repair`, i.e. it
-  was *painted into a gap*. **This is the targeted bug** ("overlapping cardiac
-  states during gap regions").
-- **`edge_paint`** — both spans are real detected segments whose painted edges
-  (the `s1_half` / `s2_half` edge expansion in `_paint_state_boundaries`) bleed
-  into each other by a sample or two. Separate, smaller effect.
+- **`gap_rebuild`** means at least one span came from `noise_repair` or
+  the retired `gap_insert` path. The detector recognizes both for older results.
+- **`edge_paint`** covers all other overlaps.
 
-### Root-cause notes (from observed records)
-
-The gap-fill paths in `correction.py` keep two representations in sync by hand:
-the dense `state_labels` array and the `state_boundaries` list.
-
-- `_pass3_rebuild_*` (the cursor forward-paint, ~line 2188) fills each
-  `STATE_UNKNOWN` run from `state_labels`, clips new segments to `[gap_lo, gap_hi)`,
-  then **concatenates** `state_boundaries + new_segs` without trimming the old
-  list (`combined = state_boundaries + new_segs`, ~line 2410).
-- Both gap-fill paths (`noise_repair`, `gap_insert`) concatenate without
-  trimming, so they are where overlaps leak.
-- The overlap shows up where a kept *real* neighbour segment's painted span
-  (e.g. an S1 whose `s1_start` was expanded backward by edge painting) reaches
-  into the just-filled gap window. The gap was derived from `state_labels`
-  run-length, which does not see that backward-expanded boundary, so `gap_hi`
-  sits *past* where the real S1 boundary already begins → overlap of ~one
-  edge-half (~20 samples at the working sample rate).
-
-So: detect by scanning final `pass3_state_boundaries` for strict span overlap;
-fix (not done here) would trim boundaries overlapping each gap before the concat,
-mirroring what the labeling path already does.
+Pass 3 makes boundaries sequential before noise repair. See the
+[Pass 3 comparison](../research/reports/pass3-ablation.md) for the removal
+of synthetic gap insertion.
 
 ## App screenshots — `screenshot_app.py`
 
