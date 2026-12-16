@@ -78,15 +78,10 @@ ALGORITHM_PARAMS = {
     "min_diastole_nominal_frac": 0.35,         # Diastole can be this fraction of its nominal before flagged as too short. Lower → more tolerant of compressed diastoles (conservative). Higher → flag earlier (aggressive).
     "max_diastole_nominal_frac": 2.0,          # Diastole longer than this × nominal → considered a gap (used by dropout detection). Lower → flag gaps earlier.
     "min_diastole_sec": 0.08,                  # Absolute floor (seconds) for diastole regardless of BPM. Prevents near-zero diastoles at very high heart rates.
-    # S1 and S2 acoustic event duration bounds (BPM-independent physiological constants).
-    # These define how long the audible heart sound event itself lasts, not the intervals between sounds.
-    # Used by Pass 3 to gate corrections that would squeeze a state into an impossibly short window.
-    "s1_min_sec": 0.030,     # Shortest plausible S1 sound duration (10ms absolute floor).
-    "s1_nominal_sec": 0.080, # Typical S1 sound duration (~80ms).
-    "s1_max_sec": 0.120,     # Longest plausible S1 sound (beyond this it blurs into systole).
-    "s2_min_sec": 0.030,     # Shortest plausible S2 sound duration (10ms absolute floor).
-    "s2_nominal_sec": 0.080, # S2 is generally shorter and softer than S1 (~80ms typical).
-    "s2_max_sec": 0.120,     # Longest plausible S2 sound.
+    # Both sounds share duration bounds. The maximum also sets the edge search window.
+    "sound_min_sec": 0.030,
+    "sound_nominal_sec": 0.080,
+    "sound_max_sec": 0.120,
     # BPM-dependent expected systole (S1→S2) (Weissler: https://www.desmos.com/calculator/ebqshptip0)
     "s1_s2_expected_weissler_ref_et_ms": 320, # Reference ejection time (ms) at ref_bpm.
     "s1_s2_expected_weissler_ref_bpm": 60,    # BPM at which ref_et_ms is defined.
@@ -96,14 +91,13 @@ ALGORITHM_PARAMS = {
 
     # Physiology-Based Confidence Adjustment
     "stability_history_window": 20,         # Number of recent beats used to determine rhythm stability.
-    "stability_confidence_floor": 0.7,      # I Adjusted This✔ At 0% pairing success, confidence is multiplied by this.
-    "stability_confidence_ceiling": 1.3,    # I Adjusted This✔ At 100% pairing success, confidence is multiplied by this (e.g., a 10% boost).
-    "recovery_phase_stability_floor": 0.90,  # Disable stability penalty during recovery (0% pairing → factor = 1.0)
-    "forward_look_drop_threshold": 0.4,     # If next peak < 60% of S2, it's suspicious
+    "stability_strength": 0.30,  # Pairing success scales confidence from 1 - strength to 1 + strength.
+    "recovery_phase_stability_floor": 0.90,  # Minimum stability multiplier during recovery.
+    "forward_look_drop_threshold": 0.4,     # Penalize plausible following peaks below 40% of S2.
     "forward_look_max_penalty": 0.4,        # Max penalty for this scenario
     "pairing_rr_penalty_max": 0.25,         # Multiplicative penalty for RR mismatch vs 60/BPM when evaluating an S1→S2 (systole) pair.
     # Contractility: S1/S2 prominence ratio. Expected from history (past N pairs) or BPM power-curve fallback.
-    "contractility_expected_use_history": True,   # If True, expected S1/S2 = mean of last N accepted pairs; else BPM power curve.
+    "use_pair_history": True,  # Estimate both timing and prominence from recent pairs when available.
     "contractility_expected_history_count": 8,   # Number of past S1/S2 ratios to average.
     "contractility_pair_rate_window_sec": 5.0,    # Pair rate in this window blends history vs BPM: 100% pairs → use history; lower → blend toward BPM.
     # BPM fallback: power curve expected_ratio = low + (high - low) * ((BPM - bpm_min) / (bpm_max - bpm_min)) ** exponent.
@@ -121,10 +115,7 @@ ALGORITHM_PARAMS = {
     "contractility_penalty_max": 0.5,             # Max multiplicative penalty when far outside band.
     "recovery_phase_duration_sec": 120,      # Duration (seconds) of the high-contractility state after peak BPM.
     "recovery_phase_min_peak_bpm": 110,      # Only enable recovery-phase adjust if pass 1 peak BPM >= this (avoids activating when BPM stays low).
-    # Absolute S1 prominence guardrail for accepted S1→S2 pairs: a candidate S1 below this fraction of the
-    # recent high-quality S1 baseline (top-20% of last ~20 S1s) is linearly penalised (full veto at 0).
-    # Mirrors lone_s1_min_prominence_ratio; kept separate so paired and lone guardrails can diverge if needed.
-    "paired_s1_min_prominence_ratio": 0.4,
+    "s1_min_prominence_ratio": 0.4,  # Minimum fraction of recent reference prominence for paired and lone S1.
 
     # V-Shaped Interval: boost near expected, penalty outside
     # Linear boost from 0 at expected±zero_crossing to max at expected; linear penalty outside that band.
@@ -135,7 +126,6 @@ ALGORITHM_PARAMS = {
     "interval_v_long_ramp_end_fraction": 2.0,   # Right: ramp from right zero-crossing to this × expected → full penalty.
     "interval_v_long_reject_fraction": 2.5,     # Right: above this × expected → hard reject.
     # Expected systole (S1→S2) from past pairs (when enabled, overrides BPM-based expected for the V-shape)
-    "s1_s2_expected_use_history": True,         # If True, expected = mean of last N accepted systole (S1→S2) intervals; else BPM-based.
     "s1_s2_expected_history_count": 10,        # Number of past systole (S1→S2) intervals to average.
 
     # BPM belief and Lone S1 validation
@@ -146,12 +136,10 @@ ALGORITHM_PARAMS = {
 
     # Lone S1 Gradient Confidence Engine
     "lone_s1_confidence_threshold": 0.50, # Final combined score needed to be accepted as a Lone S1.
-    "lone_s1_rhythm_weight": 0.65,         # The weight given to the rhythmic timing score (0.0 to 1.0).
-    "lone_s1_amplitude_weight": 0.35,      # The weight given to the amplitude consistency score.
+    "lone_s1_rhythm_share": 0.65,  # Rhythm share in [0, 1]. Amplitude receives the remainder.
     # k consecutive noise raw peaks before current + span ≈ (k+1)×RR → score span/(k+1) vs RR.
     "lone_s1_missed_beat_tolerance_frac": 0.22,  # |span − m×RR| / (m×RR) must be ≤ this (m = k+1).
     "lone_s1_forward_s1_vs_s2_min_ratio": 1.69,  # Forward check: current peak must be at least this × the next peak's amplitude to be treated as S1 rather than S2. Tuned empirically.
-    "lone_s1_min_prominence_ratio": 0.4,  # A Lone S1 below this fraction of the recent high-quality S1 baseline (top-20% of last ~20 S1s) is linearly penalised (full veto at 0). Tuned empirically.
 
     # Pass 3 noise repair and phase decisions
     "pass3_calculate_noisy_regions": True,  # HF strip: prefer pass3 windows from noise_event_segments. Sensitivity is noise_segment_gate_quantile / noise_segment_gate_min_amplitude (not this flag alone).
@@ -170,8 +158,6 @@ ALGORITHM_PARAMS = {
     "pass3_phase_stick_margin": 0.5,
 
     # State boundaries
-    "pass3_state_s1_window_ms": 120.0,          # Ceiling (ms) on how far transient edge detection may extend around each S1 peak.
-    "pass3_state_s2_window_ms": 120.0,          # Same for S2.
     "pass3_state_edge_alpha": 0.03,             # Transient edge threshold as a fraction of weighted peak height (lower → wider S1/S2 regions).
     "pass3_state_edge_n_exp": 4.0,              # Super-Gaussian exponent for edge weighting (higher → harder cap at window edge). Keep ≤ peak_refine_super_gaussian_n.
 
@@ -190,10 +176,8 @@ ALGORITHM_PARAMS = {
     "s1_s2_outlier_window_sec": 10.0,         # Half-window (seconds) for systole (S1→S2) MAD outlier removal. Increase → less aggressive (more global context). Decrease → more aggressive (more local).
     "s1_s2_outlier_mad_k": 2,              # MAD threshold multiplier for systole (S1→S2) outlier removal. Increase → less aggressive (keeps more points). Decrease → more aggressive (flags more as outliers).
     # Hard clamps (seconds) on measured interval durations before MAD/outliers — very wide defaults = conservative (only insane values dropped).
-    "systole_duration_clamp_min_sec": 0.02,   # S1→S2 / systole segment duration floor (below → dropped).
-    "systole_duration_clamp_max_sec": 3.0,    # Ceiling; above → dropped before smoothing/outliers.
-    "diastole_duration_clamp_min_sec": 0.02,  # S2→next S1 / diastole segment floor.
-    "diastole_duration_clamp_max_sec": 3.0,  # Ceiling for absurd gaps/mislabels.
+    "phase_duration_clamp_min_sec": 0.02,  # Systole and diastole share the same outlier limits.
+    "phase_duration_clamp_max_sec": 3.0,
     "contractility_average_window_sec": 1.0, # Time to average S1/S2 contractility (the contractility trace): long-term (contractility vs BPM), short-term (S1 vs inhale/exhale)
 }
 
@@ -219,19 +203,36 @@ DIAGNOSTIC_PARAMS = {
 DEFAULT_PARAMS = {**MODEL_PARAMS, **ALGORITHM_PARAMS, **DIAGNOSTIC_PARAMS}
 
 
-def param(params: dict, key: str):
-    """Return params[key], falling back to DEFAULT_PARAMS as the single source of truth.
+# The engine reads these per-use names so older saved values and explicit
+# overrides still take precedence. New configurations store only shared controls.
+_SHARED = {
+    "contractility_expected_use_history": "use_pair_history",
+    "s1_s2_expected_use_history": "use_pair_history",
+    "paired_s1_min_prominence_ratio": "s1_min_prominence_ratio",
+    "lone_s1_min_prominence_ratio": "s1_min_prominence_ratio",
+    "lone_s1_rhythm_weight": "lone_s1_rhythm_share",
+    **{f"{sound}_{bound}_sec": f"sound_{bound}_sec"
+       for sound in ("s1", "s2") for bound in ("min", "nominal", "max")},
+    **{f"{phase}_duration_clamp_{bound}_sec": f"phase_duration_clamp_{bound}_sec"
+       for phase in ("systole", "diastole") for bound in ("min", "max")},
+}
+_DERIVED = {
+    "lone_s1_amplitude_weight": lambda p: 1.0 - param(p, "lone_s1_rhythm_share"),
+    "stability_confidence_floor": lambda p: 1.0 - param(p, "stability_strength"),
+    "stability_confidence_ceiling": lambda p: 1.0 + param(p, "stability_strength"),
+    "pass3_state_s1_window_ms": lambda p: 1000 * param(p, "sound_max_sec"),
+    "pass3_state_s2_window_ms": lambda p: 1000 * param(p, "sound_max_sec"),
+}
 
-    Prefer this over `params.get(key, <literal>)` for any key that lives in
-    DEFAULT_PARAMS: a hardcoded literal fallback silently drifts when the
-    config default is retuned, so a partial params dict would then behave
-    differently from a full one. Referencing DEFAULT_PARAMS makes that
-    impossible. An unknown key raises KeyError (fail loud — typo guard that
-    complements validate_params).
-    """
+
+def param(params: dict, key: str):
+    """Resolve explicit overrides, then shared settings, then defaults. Unknown keys raise KeyError."""
     if key in params:
         return params[key]
-    return DEFAULT_PARAMS[key]
+    if key in _DERIVED:
+        return _DERIVED[key](params)
+    key = _SHARED.get(key, key)
+    return params.get(key, DEFAULT_PARAMS[key])
 
 
 # Keys already warned about — each unknown key is logged once per process, not once per file.
@@ -239,13 +240,13 @@ _warned_unknown_param_keys: set = set()
 
 
 def validate_params(params: dict) -> None:
-    """Warn once per process for any key in params not present in DEFAULT_PARAMS.
+    """Warn once per process for any key in params without a default or legacy mapping.
 
     Catches typos and stale keys that would otherwise silently fall back to
     their hardcoded defaults in params.get("key", default) calls.
     Called at the start of run_analysis.
     """
-    known = set(DEFAULT_PARAMS)
+    known = set(DEFAULT_PARAMS) | _SHARED.keys() | _DERIVED.keys()
     new_unknown = set(params) - known - _warned_unknown_param_keys
     for key in sorted(new_unknown):
         logging.warning("Unknown param key %r — not in DEFAULT_PARAMS (typo or stale key?)", key)

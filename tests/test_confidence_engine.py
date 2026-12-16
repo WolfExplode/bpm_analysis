@@ -12,6 +12,29 @@ from pcg.engine import confidence_engine as ce
 PARAMS = dict(config.DEFAULT_PARAMS)
 
 
+@pytest.mark.parametrize("ratio", [0, 0.2, 0.4, 0.65, 0.7, 1.0, 2.0])
+def test_lone_s1_strength_is_capped_at_one(ratio):
+    params = dict(PARAMS, lone_s1_rhythm_weight=0, lone_s1_amplitude_weight=1)
+    score, _ = ce.calculate_lone_s1_confidence(
+        1, 0, 1, np.array([1, ratio]), np.zeros(2), 1, params, 0, None,
+    )
+    assert score == min(ratio / (1 + 1e-9), 1)
+
+
+def test_pairing_tolerance_shifts_the_shared_rhythm_curve():
+    for deviation, score in [(0, 1), (0.15, 0.8), (0.4, 0.4), (0.6, 0), (1, 0)]:
+        assert ce._rhythm_fit(1 + deviation, 1) == pytest.approx((deviation, score))
+        assert ce._rhythm_fit(1.05 + deviation, 1, tolerance=0.05) == pytest.approx((deviation + 0.05, score))
+    assert ce._rhythm_fit(0.97, 1, tolerance=0.05)[1] == 1
+
+
+def test_preliminary_pairing_only_needs_cycle_and_systole():
+    timing = ce.pairing_intervals(90, PARAMS)
+    assert set(timing) == {"rr_interval", "s1_s2_min", "s1_s2_nominal", "s1_s2_max"}
+    full = ce.calculate_bpm_intervals(90, PARAMS)
+    assert timing == {key: full[key] for key in timing}
+
+
 # --- calculate_bpm_intervals ------------------------------------------------
 
 def test_bpm_intervals_rr_is_60_over_bpm():

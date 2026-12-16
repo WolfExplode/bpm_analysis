@@ -59,27 +59,32 @@ def extract(job):
     return cycle_features(first, sr, probs, d["env"])[j], delay
 
 
-def train(workers):
+def fit_regressor(features, y, path):
     from sklearn.ensemble import HistGradientBoostingRegressor
     from training.train_s1_classifier import export_model
 
+    model = HistGradientBoostingRegressor(
+        loss="absolute_error",
+        max_iter=200,
+        max_depth=6,
+        max_leaf_nodes=23,
+        min_samples_leaf=35,
+        early_stopping=False,
+        random_state=42,
+    ).fit(features, y)
+    export_model(model, path)
+    with np.load(path) as trees:
+        np.testing.assert_allclose(model.predict(features), fp.sc._tree_scores(features, dict(trees)))
+
+
+def train(workers):
     jobs = phase.acoustic_jobs()
     with mp.Pool(workers, initializer=logging.disable, initargs=(logging.WARNING,)) as pool:
         rows, delays = zip(*pool.imap(extract, jobs, chunksize=8))
     x, y = np.vstack(rows), np.concatenate(delays)
     print(len(jobs), len(y), np.percentile(y, [0, 5, 50, 95, 100]), flush=True)
     for name, features in (("delay", x[:, : 2 * LAGS]), ("cycle", x)):
-        model = HistGradientBoostingRegressor(
-            loss="absolute_error",
-            max_iter=200,
-            max_depth=6,
-            max_leaf_nodes=23,
-            min_samples_leaf=35,
-            early_stopping=False,
-            random_state=42,
-        ).fit(features, y)
-        export_model(model, OUT / f"{name}.npz")
-        np.testing.assert_allclose(model.predict(features), fp.sc._tree_scores(features, regressor(name)))
+        fit_regressor(features, y, OUT / f"{name}.npz")
 
 
 @lru_cache(None)
@@ -95,11 +100,13 @@ def ranked_pairs(first, peaks, scores):
     return [(int(start), int(peaks[a + scores[a:b].argmax()])) for start, a, b in zip(first, left, right) if b > a]
 
 
-def delay_pairs(first, sr, probs, env=None):
+def delay_pairs(first, sr, probs, env=None, *, trees=None):
     if len(first) < 2:
         return []
     features = traces(first, sr, probs)[:-1] if env is None else cycle_features(first, sr, probs, env)
-    seconds = fp.sc._tree_scores(features, regressor("delay" if env is None else "cycle"))
+    if trees is None:
+        trees = regressor("delay" if env is None else "cycle")
+    seconds = fp.sc._tree_scores(features, trees)
     second = np.clip(first[:-1] + np.rint(seconds * sr).astype(int), first[:-1] + 1, first[1:] - 1)
     return list(zip(first[:-1].tolist(), second.tolist()))
 
@@ -124,7 +131,7 @@ def manual(job):
     return uc.manual(job, detector=detect, phase_counts=phase.phase_counts)
 
 
-def circor(job):
+def circor(job, detector=detect):
     path, annotation = job
     spans = fp.circor.load_tsv(annotation)
     s1, s2 = (np.asarray(fn(spans)) for fn in (fp.circor.s1_centers, fp.circor.s2_centers))
@@ -134,9 +141,12 @@ def circor(job):
     raw, env, sr, windows = d["raw"], d["env"], int(d["sr"]), d["windows"]
     noise = [dict(start=a, end=b) for a, b in d["noise"]]
     pred = {"baseline": phase.production(d, noise)}
-    for key, first, pairs in detect(raw, env, sr, d["probs"], d["spec"]):
+    for key, first, pairs in detector(raw, env, sr, d["probs"], d["spec"]):
         pred[key] = uc.timeline(first, pairs, raw, env, sr, noise)
+    return circor_counts(path, s1, s2, windows, pred)
 
+
+def circor_counts(path, s1, s2, windows, pred):
     def inside(times):
         keep = np.zeros(len(times), bool)
         for a, b in windows:
@@ -153,18 +163,22 @@ def circor(job):
     return rows
 
 
-def evaluate(workers):
+def evaluate_circor(workers, output, worker, *, extra_columns=()):
     import pandas as pd
 
     _, held = fp.circor.split_recordings(fp.circor.DEFAULT_ROOT)
     labels = {Path(w).name: t for w, t in held}
     jobs = [(p, labels[p.stem]) for p in sorted((CACHE / "circor").glob("*.npz"))]
     with mp.Pool(workers, initializer=logging.disable, initargs=(logging.WARNING,)) as pool:
-        rows = [row for group in pool.imap(circor, jobs) for row in group]
-    pd.DataFrame(rows, columns="group record tolerance model tp fn fp flip".split()).to_csv(
-        OUT / "circor.csv", index=False
+        rows = [row for group in pool.imap(worker, jobs) for row in group]
+    pd.DataFrame(rows, columns="group record tolerance model tp fn fp flip".split() + list(extra_columns)).to_csv(
+        output / "circor.csv", index=False
     )
     print("circor", len(jobs), flush=True)
+
+
+def evaluate(workers):
+    evaluate_circor(workers, OUT, circor)
     uc.evaluate("manual", workers, output=OUT, worker=manual)
 
 

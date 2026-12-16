@@ -20,6 +20,60 @@ The [engine defaults](../pcg/engine/config.py) control all three passes.
    S2s inside the selected cycles. If there are too few candidates or the
    decoder selects fewer than two S1s, the heuristic decisions stand.
 
+## Shared tuning controls
+
+Start with a fresh copy of [DEFAULT_PARAMS](../pcg/engine/config.py).
+These nine settings replace twenty separate defaults. The
+[benchmark](../research/reports/shared-params.md) checks the unchanged defaults.
+
+| Control | Default | Effect |
+|---|---:|---|
+| `lone_s1_rhythm_share` | 0.65 | Sets the rhythm weight. Amplitude gets 1 minus this share. |
+| `stability_strength` | 0.30 | Sets the pairing multiplier range from 0.70 to 1.30. Zero removes this adjustment outside recovery. |
+| `use_pair_history` | True | Enables recent-pair estimates for both timing and prominence. Each keeps its own history length. |
+| `s1_min_prominence_ratio` | 0.40 | Applies the same prominence threshold to paired and lone S1s. |
+| `sound_min_sec` | 0.030 | Minimum duration of either sound. |
+| `sound_nominal_sec` | 0.080 | Nominal duration of either sound. |
+| `sound_max_sec` | 0.120 | Maximum duration of either sound and width of both edge search windows. |
+| `phase_duration_clamp_min_sec` | 0.02 | Discard shorter systole and diastole values before smoothing. |
+| `phase_duration_clamp_max_sec` | 3.0 | Discard longer systole and diastole values before smoothing. |
+
+Keep the share and strength in [0, 1]. Use `param(params, key)` to read an
+old per-use name. Direct indexing into new defaults requires the names
+above. Explicit old values take precedence for their own use, so editing
+a shared control in a full old settings dictionary can leave old values
+in effect. Existing analyses can be flagged as stale by the workspace
+because both the saved key set and engine code changed.
+
+## Tuning preliminary S1 decisions
+
+Both passes use [the same scoring functions](../pcg/engine/confidence_engine.py).
+`pairing_intervals` computes the expected beat interval and the minimum,
+nominal and maximum S1-to-S2 intervals. The remaining timing values are
+computed only when a caller requests the full state durations.
+
+- `_rhythm_fit` maps fractional beat interval error to confidence for
+  paired, lone, missed and forward beats. Pairing allows 5% deviation
+  before applying the curve. `pairing_rr_penalty_max` sets the penalty scale.
+- Lone S1 amplitude is the ratio of current to previous strength above
+  the noise floor, capped at one. `lone_s1_rhythm_share` controls the mix.
+  Amplitude receives the remainder.
+- The pair forward check still examines the third peak in the proposal
+  window. At default settings the lower prominence bound is 35% of S2
+  and the drop threshold is 40%. See the [comparison](../research/reports/preliminary.md).
+
+## Tuning beat continuity
+
+In [`_decode_cycles`](../pcg/engine/sound_classifier.py), `min_rr` sets the
+minimum beat spacing (180 ms). Gaps longer than `restart_gap` (1.6 s)
+let the decoder start fresh without a penalty. Within a segment, the first
+interval is free of change penalties. For each later interval the decoder
+compares its log duration with the previous one. The first `tolerance`
+(0.07) of absolute change is free, then the cost increases at `slope`
+(4 points per unit) up to `max_cost` (2.5 points). Each selected beat
+earns its candidate score plus one point. See the
+[decoder comparison](../research/reports/decoder-check.md).
+
 ## S1 classification
 
 The native detector refines S1 candidates using a bundled gradient-boosted classifier
@@ -65,10 +119,11 @@ envelope peak (`s1_frame_candidate_threshold`). See
 ## Recording-specific evidence and phase scores
 
 With at least five confident examples of each sound, the decoder compares candidate
-spectra with the recording's median S1 and S2 spectra. It also estimates the typical
-S1-to-S2 delay from complete cycles and checks for S2 near that delay. It skips this
-timing check when the 90th percentile of beat intervals exceeds 1.25 times the 10th.
-Together these adjustments can change a candidate's score by at most ±1.
+spectra with the recording's median S1 and S2 spectra. This adjustment is bounded
+by ±1. At the default settings, the frame odds and the spectral comparison each
+contribute at most one point before the phase blend. The sequence decoder handles
+beat spacing. The [scoring comparison](../research/reports/simple-scores.md)
+explains why we removed the separate S1-to-S2 delay check.
 
 A second tree ensemble compares the attack, centre and decay of neighbouring sounds
 across three frequency bands, plus the timing of alternating candidates. It contributes

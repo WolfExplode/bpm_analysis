@@ -4,17 +4,14 @@ import numpy as np
 from dataclasses import dataclass, field
 from typing import List, Dict, Tuple, Optional, Any, NamedTuple
 from .config import param
-from .peak_utils import (
-    _RHYTHM_DEVIATION_XPOINTS,
-    _RHYTHM_SCORE_YPOINTS,
-    _AMPLITUDE_RATIO_XPOINTS,
-    _AMPLITUDE_SCORE_YPOINTS,
-)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# AnalysisState — mutable state carried through the classification loop
-# ─────────────────────────────────────────────────────────────────────────────
+def _rhythm_fit(observed, expected, *, tolerance=0.0):
+    """Return relative RR deviation and its score. Pairing forgives the first 5%."""
+    deviation = abs(observed - expected) / expected
+    score = np.interp(deviation - tolerance, [0, 0.15, 0.40, 0.60], [1.0, 0.8, 0.4, 0.0])
+    return deviation, float(score)
+
 
 class PairResult(NamedTuple):
     """The decision and score are independent of the optional diagnostic text."""
@@ -88,26 +85,8 @@ class AnalysisState:
 # Interval / timing helpers
 # ─────────────────────────────────────────────────────────────────────────────
 
-def calculate_bpm_intervals(bpm: float, params: Dict) -> Dict[str, float]:
-    """
-    Given a BPM value, computes key timing intervals (in seconds) implied by that rate.
-
-    Returns a dictionary with:
-      - 'rr_interval'         : full S1→S1 (R-R) interval
-      - 's1_s2_min'           : minimum plausible S1→S2 (systole) interval
-      - 's1_s2_nominal'       : expected S1→S2 (Weissler: ET = ref_et - slope*(BPM - ref_bpm))
-      - 's1_s2_max'           : maximum plausible S1→S2 interval (capped)
-      - 's2_s1_nominal'       : nominal diastole (S2→next S1 = RR minus systole nominal)
-      - 'diastole_min'        : minimum plausible diastole duration
-      - 'diastole_max'        : maximum plausible diastole duration
-      - 's1_min'              : minimum S1 acoustic event duration (BPM-independent)
-      - 's1_nominal'          : nominal S1 acoustic event duration
-      - 's1_max'              : maximum S1 acoustic event duration
-      - 's2_min'              : minimum S2 acoustic event duration (BPM-independent)
-      - 's2_nominal'          : nominal S2 acoustic event duration
-      - 's2_max'              : maximum S2 acoustic event duration
-      - 'min_feasible_cycle'  : smallest time that can hold one valid S1+systole+S2+diastole
-    """
+def pairing_intervals(bpm: float, params: Dict) -> Dict[str, float]:
+    """Only the four timing values needed for each preliminary S1 decision."""
     # Guard against zero or negative BPM
     bpm = float(max(bpm, 1e-6))
     rr_interval = 60.0 / bpm
@@ -126,44 +105,29 @@ def calculate_bpm_intervals(bpm: float, params: Dict) -> Dict[str, float]:
     s1_s2_nominal = np.clip(expected_et_ms / 1000.0, min_abs, cap_abs)
 
     s1_s2_max = min(cap_abs, max(s1_s2_nominal, s1_s2_min))
-    s2_s1_nominal = max(0.0, rr_interval - s1_s2_nominal)
-
-    # Diastole plausibility bounds (S2→next S1).
-    # min: diastole can compress at high BPM but needs some filling time.
-    # max: only relevant for dropout/gap detection (large multiples of nominal).
-    diastole_min_frac = float(param(params, "min_diastole_nominal_frac"))
-    diastole_max_frac = float(param(params, "max_diastole_nominal_frac"))
-    diastole_min_abs = float(param(params, "min_diastole_sec"))
-    diastole_min = max(diastole_min_abs, s2_s1_nominal * diastole_min_frac)
-    diastole_max = s2_s1_nominal * diastole_max_frac
-
-    # S1 and S2 acoustic event duration bounds — BPM-independent physiological constants.
-    # These are how long the heart sound impulse itself lasts, not the inter-sound intervals.
-    s1_min = float(param(params, "s1_min_sec"))
-    s1_nominal = float(param(params, "s1_nominal_sec"))
-    s1_max = float(param(params, "s1_max_sec"))
-    s2_min = float(param(params, "s2_min_sec"))
-    s2_nominal = float(param(params, "s2_nominal_sec"))
-    s2_max = float(param(params, "s2_max_sec"))
-
-    # Smallest span that can physically hold one complete cardiac cycle at minimum compression.
-    min_feasible_cycle = s1_min + s1_s2_min + s2_min + diastole_min
-
     return {
         "rr_interval": rr_interval,
         "s1_s2_min": s1_s2_min,
         "s1_s2_nominal": s1_s2_nominal,
         "s1_s2_max": s1_s2_max,
+    }
+
+
+def calculate_bpm_intervals(bpm: float, params: Dict) -> Dict[str, float]:
+    """Extend pairing intervals with diastole and sound durations for state boundaries."""
+    timing = pairing_intervals(bpm, params)
+    s2_s1_nominal = max(0.0, timing["rr_interval"] - timing["s1_s2_nominal"])
+    diastole_min = max(float(param(params, "min_diastole_sec")),
+                       s2_s1_nominal * float(param(params, "min_diastole_nominal_frac")))
+    durations = {key: float(param(params, key + "_sec"))
+                 for key in ("s1_min", "s1_nominal", "s1_max", "s2_min", "s2_nominal", "s2_max")}
+    return {
+        **timing,
         "s2_s1_nominal": s2_s1_nominal,
         "diastole_min": diastole_min,
-        "diastole_max": diastole_max,
-        "s1_min": s1_min,
-        "s1_nominal": s1_nominal,
-        "s1_max": s1_max,
-        "s2_min": s2_min,
-        "s2_nominal": s2_nominal,
-        "s2_max": s2_max,
-        "min_feasible_cycle": min_feasible_cycle,
+        "diastole_max": s2_s1_nominal * float(param(params, "max_diastole_nominal_frac")),
+        **durations,
+        "min_feasible_cycle": durations["s1_min"] + timing["s1_s2_min"] + durations["s2_min"] + diastole_min,
     }
 
 
@@ -312,8 +276,7 @@ def _try_lone_s1_missed_beat_rhythm(
         return None
 
     effective_rr = actual_rr_backward_sec / mult
-    rhythm_deviation_pct = abs(effective_rr - expected_rr_sec) / expected_rr_sec
-    score = float(np.interp(rhythm_deviation_pct, _RHYTHM_DEVIATION_XPOINTS, _RHYTHM_SCORE_YPOINTS))
+    rhythm_deviation_pct, score = _rhythm_fit(effective_rr, expected_rr_sec)
     reason = (
         f"Rhythm Fit (missed beat): {n_noise} consecutive noise peak(s) before current → expect "
         f"{mult:.0f}× RR; span {actual_rr_backward_sec:.3f}s ≈ {mult:.0f}× expected {expected_rr_sec:.3f}s "
@@ -345,16 +308,10 @@ def calculate_lone_s1_confidence(
     """
     # --- 1. Calculate Rhythmic Fit Score (backward: last S1 → current) ---
     actual_rr_backward_sec = (current_peak_idx - last_s1_idx) / sample_rate
-    rhythm_deviation_pct = abs(actual_rr_backward_sec - expected_rr_sec) / expected_rr_sec
-
-    # Piecewise-linear map: deviation fraction → confidence score.
-    # 0 % off → 1.0, 15 % off → 0.8 (minor tolerance), 40 % off → 0.4, >=60 % off → 0.0.
-    rhythm_score_bw = float(np.interp(rhythm_deviation_pct, _RHYTHM_DEVIATION_XPOINTS, _RHYTHM_SCORE_YPOINTS))
-    rhythm_score = rhythm_score_bw
+    rhythm_deviation_pct, rhythm_score = _rhythm_fit(actual_rr_backward_sec, expected_rr_sec)
     rhythm_reason = (
         f"Rhythm Fit: interval {actual_rr_backward_sec:.3f}s vs expected {expected_rr_sec:.3f}s "
-        f"(deviation {rhythm_deviation_pct:.0%}; map 0/15/40/60% → 1.00/0.80/0.40/0.00) "
-        f"→ score {rhythm_score_bw:.2f} → {rhythm_score_bw:.2f}"
+        f"(deviation {rhythm_deviation_pct:.0%}) → score {rhythm_score:.2f}"
     )
 
     if consecutive_noise:
@@ -366,8 +323,7 @@ def calculate_lone_s1_confidence(
 
     if rhythm_score <= 0.0 and next_next_peak_idx is not None:
         forward = (next_next_peak_idx - current_peak_idx) / sample_rate
-        deviation = abs(forward - expected_rr_sec) / expected_rr_sec
-        rhythm_score = np.interp(deviation, _RHYTHM_DEVIATION_XPOINTS, _RHYTHM_SCORE_YPOINTS)
+        deviation, rhythm_score = _rhythm_fit(forward, expected_rr_sec)
         if rhythm_score > 0:
             rhythm_reason = (
                 f"Rhythm Fit (forward fallback): backward interval {actual_rr_backward_sec:.3f}s too far from expected "
@@ -382,13 +338,8 @@ def calculate_lone_s1_confidence(
     current_peak_strength = max(0, audio_envelope[current_peak_idx] - noise_floor_values[current_peak_idx])
     amplitude_ratio = current_peak_strength / (last_s1_strength + 1e-9)
 
-    # Piecewise-linear map: current/history amplitude ratio → confidence score.
-    # A ratio near 1.0 means amplitude is consistent with recent history → full confidence.
-    amplitude_score = np.interp(amplitude_ratio, _AMPLITUDE_RATIO_XPOINTS, _AMPLITUDE_SCORE_YPOINTS)
-    amplitude_reason = (
-        f"Amplitude Fit: strength ratio {amplitude_ratio:.2f}x "
-        f"(map 0/0.4/0.7/1.0 → 0/0.4/0.7/1.0) → score {amplitude_score:.2f} → {amplitude_score:.2f}"
-    )
+    amplitude_score = min(amplitude_ratio, 1.0)
+    amplitude_reason = f"Amplitude Fit: strength ratio {amplitude_ratio:.2f}x → score {amplitude_score:.2f}"
 
     # --- 3. Combine Scores with Weights ---
     rhythm_weight = param(params, "lone_s1_rhythm_weight")
@@ -481,33 +432,20 @@ class PairingEngine:
 
         steps: List[Dict[str, Any]] = []
 
-        # --- Base confidence: neutral starting point (contractility handled by prominence adjustment) ---
-        base_confidence = 0.60
-        steps.append({"step": "Base", "detail": "starting confidence", "result": base_confidence})
-
-        # --- RR vs BPM penalty (penalty only) ---
-        # If the proposed S1 would create an implausible R-R interval vs the current BPM belief,
-        # penalize pairing confidence. This helps avoid pairing when the "S1 candidate" is actually noise.
-        confidence = base_confidence
-        if state.candidate_beats:
-            last_s1_idx = state.candidate_beats[-1]
-            expected_rr_sec = float(intervals.get("rr_interval", 0.0))
-            observed_rr_sec = (s1_candidate_idx - last_s1_idx) / self.sample_rate
-            if expected_rr_sec > 1e-9 and observed_rr_sec > 0:
-                rr_deviation_frac = abs(observed_rr_sec - expected_rr_sec) / expected_rr_sec
-                # Allow a small dead zone: no penalty for deviations ≤ 5%; ramp starts beyond that.
-                rr_deviation_for_penalty = max(0.0, rr_deviation_frac - 0.05)
-                rr_score = float(np.interp(rr_deviation_for_penalty, _RHYTHM_DEVIATION_XPOINTS, _RHYTHM_SCORE_YPOINTS))
-                rr_penalty_max = float(param(self.params, "pairing_rr_penalty_max"))
-                rr_penalty = rr_penalty_max * float(np.clip(1.0 - rr_score, 0.0, 1.0))
-                if rr_penalty > 0:
-                    confidence *= max(0.0, 1.0 - rr_penalty)
+        confidence = 0.60
+        steps.append({"step": "Base", "detail": "starting confidence", "result": confidence})
+        expected_rr = intervals["rr_interval"]
+        if state.candidate_beats and expected_rr > 1e-9:
+            observed_rr = (s1_candidate_idx - state.candidate_beats[-1]) / self.sample_rate
+            if observed_rr > 0:
+                deviation, fit = _rhythm_fit(observed_rr, expected_rr, tolerance=0.05)
+                penalty = param(self.params, "pairing_rr_penalty_max") * (1.0 - fit)
+                if penalty > 0:
+                    confidence *= max(0.0, 1.0 - penalty)
                     steps.append({
                         "step": "RR vs BPM",
-                        "detail": (
-                            f"{observed_rr_sec:.3f}s vs {expected_rr_sec:.3f}s "
-                            f"(deviation {rr_deviation_frac:.0%}) → -{rr_penalty:.2f} (×{(1.0 - rr_penalty):.2f})"
-                        ),
+                        "detail": (f"{observed_rr:.3f}s vs {expected_rr:.3f}s "
+                                   f"(deviation {deviation:.0%}) → -{penalty:.2f} (×{1 - penalty:.2f})"),
                         "result": confidence,
                     })
 
@@ -567,36 +505,28 @@ class PairingEngine:
         )
         steps.append(interval_step)
 
-        # --- Forward-Looking Contextual Penalty ---
-        # If pairing systole (S1→S2) causes the next S2→S1 transition to be implausible, penalize it.
-        # Guardrail: only trust this check if the "next S1" peak is strong enough to be
-        # a plausible beat; otherwise it may just be noise and should not veto the pair.
-        if state.loop_idx + 2 < len(state.all_peaks):
-            next_next_peak_idx = state.all_peaks[state.loop_idx + 2]
-            next_s1_prominence = state.prominence(next_next_peak_idx)
-
-            if s2_prominence > 1e-9 and next_s1_prominence > 1e-9:
-                noise_thresh = param(self.params, "noise_prominence_threshold")
-                if next_s1_prominence >= s2_prominence * noise_thresh:
-                    # Next peak is strong enough to evaluate; apply penalty if needed.
-                    drop_ratio = next_s1_prominence / (s2_prominence + 1e-9)
-                    threshold = param(self.params, "forward_look_drop_threshold")
-                    if drop_ratio < threshold:
-                        severity = (threshold - drop_ratio) / threshold
-                        forward_look_penalty = severity * param(self.params, "forward_look_max_penalty")
-                        confidence = max(0.0, confidence - forward_look_penalty)
-                        steps.append({
-                            "step": "Forward-Look",
-                            "detail": f"S2→S1 drop {drop_ratio:.2f}x < threshold {threshold:.1f}x → -{forward_look_penalty:.2f}",
-                            "result": confidence,
-                        })
+        # The third peak is the forward reference, even on a skip-one proposal.
+        pos = state.loop_idx + 2
+        if pos < len(state.all_peaks) and s2_prominence > 1e-9:
+            following = state.prominence(state.all_peaks[pos])
+            threshold = param(self.params, "forward_look_drop_threshold")
+            drop = following / (s2_prominence + 1e-9)
+            # Ignore noise below the prominence floor and strong peaks above the drop threshold.
+            noise_floor = s2_prominence * param(self.params, "noise_prominence_threshold")
+            if following > 1e-9 and following >= noise_floor and drop < threshold:
+                penalty = (threshold - drop) / threshold * param(self.params, "forward_look_max_penalty")
+                confidence = max(0.0, confidence - penalty)
+                steps.append({
+                    "step": "Forward-Look",
+                    "detail": f"S2→S1 drop {drop:.2f}x < threshold {threshold:.1f}x → -{penalty:.2f}",
+                    "result": confidence,
+                })
 
         # --- Stability (pairing ratio) multiplier applied last ---
         # Scale confidence by recent pairing success so we don't over-penalize when S2 was absent at high BPM.
         if len(state.candidate_beats) >= 5:
             floor = param(self.params, "stability_confidence_floor")
             ceiling = param(self.params, "stability_confidence_ceiling")
-            current_time_sec = s1_candidate_idx / self.sample_rate
             # During recovery, pairing_ratio can be low because S2 was physiologically absent at high BPM.
             # Use a higher floor so we don't penalize valid systole (S1→S2) pairs when S2 re-emerges.
             if (self.peak_bpm_time_sec is not None and

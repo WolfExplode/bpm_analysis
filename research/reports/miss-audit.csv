@@ -1,0 +1,10 @@
+reason,Added by candidate decoder,Already in preliminary picks,Both missed,Boundary centering,Noise repair,All
+CNN alone restores S1,13,9,10,1,4,37
+CNN and fusion both below cutoff,5,43,59,0,19,126
+Fusion blocks all positions,2,6,11,0,6,25
+One prediction shared by two references,0,0,1,0,0,1
+Only weak grid evidence,5,12,15,0,6,38
+Positive grid evidence skipped,5,14,14,0,3,36
+Removing phase restores S1,8,72,7,0,0,87
+Removing timing continuity restores S1,13,45,10,0,1,69
+All,51,201,127,1,39,419

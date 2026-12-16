@@ -8,14 +8,6 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-# Piecewise-linear lookup tables shared by confidence scoring and hover rendering.
-_RHYTHM_DEVIATION_XPOINTS: List[float] = [0.0, 0.15, 0.40, 0.60]
-_RHYTHM_SCORE_YPOINTS: List[float]     = [1.0, 0.8,  0.4,  0.0]
-
-_AMPLITUDE_RATIO_XPOINTS: List[float] = [0.0, 0.4, 0.7, 1.0]
-_AMPLITUDE_SCORE_YPOINTS: List[float] = [0.0, 0.4, 0.7, 1.0]
-
-
 class PeakType(Enum):
     """Enumeration for classifying heartbeat peaks."""
     S1_PAIRED = "S1 (Paired)"

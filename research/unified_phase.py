@@ -199,9 +199,9 @@ def auricle(job, variants):
     return uc.auricle(job, scorer=partial(scores, variants=variants))
 
 
-def production(d, noise):
+def production(d, noise, *, params=None):
     raw, env, sr, probs, spec = d["raw"], d["env"], int(d["sr"]), d["probs"], d["spec"]
-    p = fp.DEFAULT_PARAMS
+    p = fp.DEFAULT_PARAMS if params is None else params
     refined = fp.sc.refine_s1_candidates(
         raw,
         env,

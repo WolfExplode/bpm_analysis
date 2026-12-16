@@ -148,7 +148,8 @@ class _Sampler:
                 xb[b, :, t0:t0 + rng.integers(5, 25)] = 0
 
 
-def train_one(recordings, steps, seed, device, crop=1000, batch=32, extra=(), extra_share=0.0):
+def train_one(recordings, steps, seed, device, crop=1000, batch=32, extra=(), extra_share=0.0,
+              loss_fn=nn.functional.cross_entropy):
     torch.manual_seed(seed)
     n_in = recordings[0]["x"].shape[1]
     net = FrameNet(n_in).to(device)
@@ -175,7 +176,7 @@ def train_one(recordings, steps, seed, device, crop=1000, batch=32, extra=(), ex
         if cuda:
             copied[step % 2] = torch.cuda.Event()
             copied[step % 2].record()
-        loss = nn.functional.cross_entropy(net(xg), yg, weight=weight, ignore_index=IGNORE)
+        loss = loss_fn(net(xg), yg, weight=weight, ignore_index=IGNORE)
         opt.zero_grad()
         loss.backward()
         opt.step()

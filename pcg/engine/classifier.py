@@ -11,7 +11,7 @@ from .confidence_engine import (
     AnalysisState,
     PairingEngine,
     PairResult,
-    calculate_bpm_intervals,
+    pairing_intervals,
     calculate_lone_s1_confidence,
     update_long_term_bpm,
     record_s1_outcome,
@@ -157,9 +157,7 @@ class PeakClassifier:
             if self.bpm_prior is not None:
                 self.state.long_term_bpm = float(self.bpm_prior[self.state.loop_idx])
 
-            is_last_peak = self.state.loop_idx >= len(self.state.all_peaks) - 1
-
-            if is_last_peak:
+            if self.state.loop_idx == len(self.state.all_peaks) - 1:
                 self._handle_last_peak(current_peak_idx)
             else:
                 self._process_peak_pair(current_peak_idx)
@@ -190,7 +188,7 @@ class PeakClassifier:
     def _process_peak_pair(self, s1: int) -> None:
         """Try each possible S2 once, preferring the nearer peak unless it looks weak."""
         state = self.state
-        intervals = calculate_bpm_intervals(state.long_term_bpm, self.params)
+        intervals = pairing_intervals(state.long_term_bpm, self.params)
         following = state.all_peaks[state.loop_idx + 1:state.loop_idx + 3]
         reason = self.pairing_engine.prefer_second_candidate(state, intervals) if len(following) == 2 else None
         order = (1, 0) if reason else range(len(following))
@@ -218,16 +216,16 @@ class PeakClassifier:
                 ])
                 self._accept_pair(s1, s2, sections, result.confidence)
                 state.loop_idx += 2 + offset
-                return
-
-        record_s1_outcome(state, s1 / self.sample_rate, False, self.params)
-        self._classify_lone_peak(s1, adjacent, intervals["rr_interval"])
-        state.loop_idx += 1
+                break
+        else:
+            self._classify_lone_peak(s1, adjacent, intervals["rr_interval"])
+            state.loop_idx += 1
+        # This history counts every attempted S1, including rejected lone peaks.
+        record_s1_outcome(state, s1 / self.sample_rate, result.accepted, self.params)
 
     def _accept_pair(self, s1: int, s2: int, sections: List[Dict[str, Any]], confidence: float) -> None:
         state = self.state
         state.accept_pair(s1, s2, self.sample_rate, self.params)
-        record_s1_outcome(state, s1 / self.sample_rate, True, self.params)
         state.peak_classifications[s1] = {
             "peak_type": PeakType.S1_PAIRED.value,
             "sections": sections,
@@ -279,17 +277,14 @@ class PeakClassifier:
         self.state.consecutive_noise = 0 if is_valid else self.state.consecutive_noise + 1
         if is_valid:
             self.state.candidate_beats.append(peak_idx)
-            self.state.peak_classifications[peak_idx] = {
-                "peak_type": PeakType.LONE_S1_VALIDATED.value,
-                "sections": sections,
-                "label_scores": label_scores_lone_s1_validated(lone_conf),
-            }
+            scores = label_scores_lone_s1_validated(lone_conf)
         else:
-            self.state.peak_classifications[peak_idx] = {
-                "peak_type": PeakType.NOISE.value,
-                "sections": sections,
-                "label_scores": label_scores_noise_rejected_lone(lone_conf, failed_pair.confidence),
-            }
+            scores = label_scores_noise_rejected_lone(lone_conf, failed_pair.confidence)
+        self.state.peak_classifications[peak_idx] = {
+            "peak_type": (PeakType.LONE_S1_VALIDATED if is_valid else PeakType.NOISE).value,
+            "sections": sections,
+            "label_scores": scores,
+        }
 
     def _validate_lone_s1(self, current_peak_idx: int, expected_rr: float) -> Tuple[bool, List[str], float]:
         """Performs checks to determine if a peak is a valid Lone S1. Returns (is_valid, detail_lines, final_score)."""

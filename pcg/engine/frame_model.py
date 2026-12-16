@@ -67,19 +67,28 @@ def available():
     return _weights() is not None
 
 
+def frame_embeddings(features, w):
+    """Hidden activations immediately before the acoustic network's class projection."""
+    x = np.maximum(0, _conv(features, w["in_w"], w["in_b"], 1))
+    for i, dilation in enumerate(w["dilations"]):
+        y = np.maximum(0, _conv(x, w[f"b{i}_w"], w[f"b{i}_b"], int(dilation)))
+        x = x + _conv(y, w[f"b{i}_p"], w[f"b{i}_pb"], 1)
+    return x
+
+
+def frame_probabilities_from_embeddings(x, w):
+    logits = _conv(x, w["out_w"], w["out_b"], 1)
+    logits -= logits.max(axis=1, keepdims=True)
+    p = np.exp(logits)
+    return p / p.sum(axis=1, keepdims=True)
+
+
 def predict_frames(features, weights=None):
     """Class probabilities (T, 3) in CLASSES order for normalised frame features."""
     w = weights if weights is not None else _weights()
     if w is None or len(features) == 0:
         return None
-    x = np.maximum(0, _conv(features, w["in_w"], w["in_b"], 1))
-    for i, dilation in enumerate(w["dilations"]):
-        y = np.maximum(0, _conv(x, w[f"b{i}_w"], w[f"b{i}_b"], int(dilation)))
-        x = x + _conv(y, w[f"b{i}_p"], w[f"b{i}_pb"], 1)
-    logits = _conv(x, w["out_w"], w["out_b"], 1)
-    logits -= logits.max(axis=1, keepdims=True)
-    p = np.exp(logits)
-    return p / p.sum(axis=1, keepdims=True)
+    return frame_probabilities_from_embeddings(frame_embeddings(features, w), w)
 
 
 def analyse_frames(audio, sample_rate):
@@ -95,32 +104,8 @@ def frame_probabilities(audio, sample_rate):
     return analyse_frames(audio, sample_rate)[0]
 
 
-def _s2_support(frames, first, second, probabilities):
-    """Learn S1-to-S2 delay and spread from confident pairs in this recording."""
-    # Each index is a 10 ms frame. Only use S2s inside a complete cycle.
-    following = np.minimum(second.searchsorted(first[:-1]), len(second) - 1)
-    delay = second[following] - first[:-1]
-    cycle = np.diff(first)
-    # A single delay template is unreliable across a large change of tempo.
-    slow, fast = np.percentile(cycle, [90, 10])
-    if slow > 1.25 * fast:
-        return np.zeros(len(frames))
-    valid = (delay >= 12) & (delay <= 42) & (delay < cycle - 8) & (cycle <= 150)
-    if valid.sum() < 4:
-        return np.zeros(len(frames))
-    lag = np.median(delay[valid])
-    deviation = np.median(np.abs(delay[valid] - lag))
-    width = np.clip(2 * deviation + 2, 4, 9)
-    offsets = np.arange(10, 46)
-    weights = np.exp(-0.5 * ((offsets - lag) / width) ** 2)
-    positions = frames[:, None] + offsets
-    evidence = probabilities[np.minimum(positions, len(probabilities) - 1), 2]
-    support = np.max(evidence * (positions < len(probabilities)) * weights, axis=1)
-    return np.where(frames + lag < len(probabilities), support - 0.45, 0) * valid.mean()
-
-
 def recording_evidence(times, features, probabilities):
-    """Bound the influence of recording-specific spectral templates and S2 timing."""
+    """Compare each candidate with this recording's S1 and S2 spectral templates."""
     first = find_peaks(probabilities[:, 1], height=0.8, distance=20)[0]
     second = find_peaks(probabilities[:, 2], height=0.7, distance=20)[0]
     if min(len(first), len(second)) < 5:
@@ -136,9 +121,7 @@ def recording_evidence(times, features, probabilities):
     # Project onto the S2-to-S1 axis. Shrink the score for indistinct templates.
     contrast = s1 - s2
     projection = (spectra(frames) - (s1 + s2) / 2) @ contrast
-    acoustic = np.clip(2 * projection / (contrast @ contrast + 2), -1, 1)
-    timing = _s2_support(frames, first, second, probabilities)
-    return np.clip(acoustic + timing, -1, 1)
+    return np.clip(2 * projection / (contrast @ contrast + 2), -1, 1)
 
 
 def s1_frame_peaks(probabilities, threshold):

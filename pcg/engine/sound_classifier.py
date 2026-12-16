@@ -5,28 +5,26 @@ from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import median_filter
-from scipy.special import expit
+from scipy.special import expit, logit
 
 from .frame_model import FRAME_RATE, peak_features, recording_evidence, s1_frame_peaks
 from .peak_utils import PeakType
 from .phase_model import phase_features
 
 
-def _rhythm_features(times, level, incumbent, shape):
+def _rhythm_features(times, level, incumbent, shape, gaps):
     """Compare nearby candidates and measure how consistently each possible cycle repeats."""
     index = np.arange(len(times))
     last = len(times) - 1
-    before = times - times[np.maximum(0, index - 1)]
-    after = times[np.minimum(last, index + 1)] - times
+    before, after = gaps[-1], gaps[1]
     features = []
     for offset in (-2, -1, 1, 2):
         other = np.clip(index + offset, 0, last)
         features.extend((incumbent[other], before[other], after[other]))
         features.extend((shape - shape[other]).T)
 
-    periods, costs = [], []
-    for offset in (-3, -2, -1, 1, 2, 3):
-        period = np.abs(times - times[np.clip(index + offset, 0, last)])
+    costs = []
+    for period in gaps.values():
         cost = np.zeros(len(times))
         for cycles in (-2, -1, 1, 2):
             expected = times + cycles * period
@@ -39,10 +37,9 @@ def _rhythm_features(times, level, incumbent, shape):
                 np.minimum(4, 8 * timing) + 0.35 * np.minimum(3, amplitude) + 0.3 * np.minimum(3, morphology),
                 axis=0,
             )
-        periods.append(period)
         costs.append(np.where((period < 0.2) | (period > 1.65), 20, cost))
 
-    best_period = np.asarray(periods)[np.argmin(costs, axis=0), index]
+    best_period = np.stack(list(gaps.values()))[np.argmin(costs, axis=0), index]
     local = median_filter(best_period, size=13, mode="nearest")
     denominator = np.maximum(0.18, local)
     features.extend((local, before / denominator, after / denominator, *costs))
@@ -73,25 +70,27 @@ def sound_features(peaks, envelope, sample_rate, first_sounds, frame_probs=None,
     level = np.log((amplitude + floor) / (local_level + floor))
     incumbent = np.isin(peaks, first_sounds).astype(float)
     features = [level, incumbent]
+    gaps = {}
     for offset in (-3, -2, -1, 1, 2, 3):
         other = np.clip(index + offset, 0, len(peaks) - 1)
         interval = np.abs(times - times[other])
+        gaps[offset] = interval
         ratio = np.log((amplitude + floor) / (amplitude[other] + floor))
         features.extend((interval, ratio, median_filter(interval, size=13, mode="nearest")))
     # Contrast the two alternating sound families over several neighbouring cycles.
     # The median rejects an occasional missed peak or incorrect pair.
+    aligned = np.clip(index[:, None] + np.arange(-4, 5, 2), 0, len(peaks) - 1)
+    typical_level = np.median(level[aligned], axis=1)
+    typical_seed = np.median(incumbent[aligned], axis=1)
     for step in (-1, 1):
-        other = np.clip(index + step, 0, len(peaks) - 1)
-        gap = np.abs(times - times[other])
-        for values in (gap, level, incumbent):
-            aligned = [values[np.clip(index + shift, 0, len(peaks) - 1)] for shift in (-4, -2, 0, 2, 4)]
-            features.append(np.median(aligned, axis=0))
+        # Both directions use the same level and seed columns in the trained model.
+        features.extend((np.median(gaps[step][aligned], axis=1), typical_level, typical_seed))
     shape = []
     for seconds in (-0.06, -0.03, -0.015, 0.015, 0.03, 0.06):
         pos = np.clip(peaks + round(seconds * sample_rate), 0, len(signal) - 1)
         shape.append(np.log((signal[pos] + floor) / (amplitude + floor)))
     features.extend(shape)
-    features.extend(_rhythm_features(times, level, incumbent, np.column_stack(shape)))
+    features.extend(_rhythm_features(times, level, incumbent, np.column_stack(shape), gaps))
     if evidence is None:
         evidence = peak_features(times, frame_probs)
     features.extend(evidence.T)
@@ -145,56 +144,53 @@ def _combine_phase_scores(times, spectra, evidence, scores):
 
 
 def _decode_cycles(times, scores, *, interval_cost=None):
-    """Find the highest scoring beat sequence with a soft cost for changes in RR."""
+    """Find the highest scoring beat sequence. Optional interval costs must be nonnegative."""
+    min_rr, restart_gap = 0.18, 1.6  # seconds
+    tolerance, slope, max_cost = 0.07, 4.0, 2.5  # penalty for absolute log RR change
+
+    # Column zero starts a segment. Columns 1..12 link to that many candidates back.
+    # Putting the start first preserves its priority on ties.
     n = len(times)
-    # Each edge represents a beat preceded by one of the last 12 candidates.
     offsets = np.arange(1, 13)
-    predecessors = np.arange(n)[:, None] - offsets
-    previous = np.maximum(0, predecessors)
-    intervals = times[:, None] - times[previous]
-    valid = (predecessors >= 0) & (intervals >= 0.18) & (intervals <= 2.0)
-    # An optional duration cost applies to every edge, including the first pair.
-    evidence_by_edge = (scores + 1.0)[:, None]
+    previous = np.arange(n)[:, None] - offsets
+    restart = times.searchsorted(times - restart_gap)
+    safe_previous = np.maximum(0, previous)
+    intervals = times[:, None] - times[safe_previous]
+    # Restarting already includes the best path before the gap, without any RR
+    # penalty. A link to an earlier candidate can never improve on that start.
+    valid = (previous >= restart[:, None]) & (intervals >= min_rr)
+    log_rr = np.log(np.maximum(min_rr, intervals))
+    reward = scores + 1.0
+    edge_reward = reward[:, None]
     if interval_cost is not None:
-        evidence_by_edge = evidence_by_edge - interval_cost(intervals)
-    log_rr = np.log(np.maximum(0.001, intervals))
-    edge_scores = np.full(intervals.shape, -np.inf)
-    parent_edge = np.full(intervals.shape, -1, dtype=int)
-    best_edge = np.full(n, -1, dtype=int)
-    # A segment can restart after a long gap. Prefix scores include the empty path.
-    prefix_score = np.zeros(n + 1)
-    prefix_end = np.full(n + 1, -1, dtype=int)
-    restart = times.searchsorted(times - 1.6)
-    start_score = np.zeros(n)
-    for i, evidence in enumerate(scores + 1.0):
-        start_score[i] = prefix_score[restart[i]] + evidence
-        j = previous[i]
+        edge_reward = edge_reward - interval_cost(intervals)
+
+    paths = np.full((n, len(offsets) + 1), -np.inf)
+    parent = np.zeros_like(paths, dtype=int)
+    # Best score, endpoint and column for each prefix, including the empty path.
+    prefix = [(0.0, -1, 0)]
+    for i in range(n):
+        paths[i, 0] = prefix[restart[i]][0] + reward[i]
+        j = safe_previous[i]
+        # The first interval in a segment has no previous RR to compare with.
+        choices = paths[j]
         change = np.abs(log_rr[i, :, None] - log_rr[j])
-        cost = np.clip(4 * (change - 0.07), 0, 2.5)
-        continued = edge_scores[j] - cost
-        best = continued.argmax(axis=1)
-        value = continued[np.arange(len(offsets)), best]
-        parent_edge[i] = np.where(value > start_score[j], best, -1)
-        edge_scores[i] = np.where(valid[i], np.maximum(value, start_score[j]) + evidence_by_edge[i], -np.inf)
-        edge = edge_scores[i].argmax()
-        best_score = start_score[i]
-        if edge_scores[i, edge] > best_score:
-            best_edge[i] = edge
-            best_score = edge_scores[i, edge]
-        if best_score > prefix_score[i]:
-            prefix_score[i + 1], prefix_end[i + 1] = best_score, i
-        else:
-            prefix_score[i + 1], prefix_end[i + 1] = prefix_score[i], prefix_end[i]
+        choices[:, 1:] -= np.clip(slope * (change - tolerance), 0, max_cost)
+        parent[i, 1:] = choices.argmax(axis=1)
+        paths[i, 1:] = np.where(valid[i], choices.max(axis=1) + edge_reward[i], -np.inf)
+
+        column = paths[i].argmax()
+        best = paths[i, column]
+        prefix.append((best, i, column) if best > prefix[-1][0] else prefix[-1])
 
     selected = np.zeros(n, dtype=bool)
-    i = prefix_end[-1]
+    _, i, column = prefix[-1]
     while i >= 0:
-        edge = best_edge[i]
-        while edge >= 0:
-            selected[i] = True
-            i, edge = previous[i, edge], parent_edge[i, edge]
         selected[i] = True
-        i = prefix_end[restart[i]]
+        if column:
+            i, column = i - column, parent[i, column]
+        else:
+            _, i, column = prefix[restart[i]]
     return selected
 
 
@@ -226,7 +222,7 @@ def score_s1_candidates(peaks, envelope, sample_rate, first_sounds, frame_probs,
     scores = classify_sounds(peaks, envelope, sample_rate, first_sounds, frame_probs, evidence)
     if frame_probs is not None and evidence_weight:
         s1 = np.clip(evidence[:, 0], 1e-3, 1 - 1e-3)
-        scores = scores + evidence_weight * np.clip(np.log(s1 / (1 - s1)), -evidence_clip, evidence_clip)
+        scores = scores + evidence_weight * np.clip(logit(s1), -evidence_clip, evidence_clip)
     if frame_spectra is not None and frame_probs is not None:
         scores = scores + recording_evidence(times, frame_spectra, frame_probs)
         scores = _combine_phase_scores(times, frame_spectra, evidence, scores)

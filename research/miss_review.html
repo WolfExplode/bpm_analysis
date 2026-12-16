@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>S1 miss review</title>
+<style>
+*{box-sizing:border-box}body{margin:3vh auto;padding:0 3vw;max-width:1320px;background:#10171e;color:#e6edf0;font:16px/1.45 system-ui}
+h1{font-size:26px;margin:0}h2{font-size:19px;margin-bottom:5px}p{margin:6px 0;color:#afc1ce}header,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+select,button{background:#1d2c38;color:inherit;border:1px solid #425463;border-radius:6px;padding:9px;font:inherit;min-width:0}
+button{cursor:pointer}button:disabled{opacity:.4}select{width:100%;display:block}label{flex:1;min-width:240px;color:#bdccd6}
+nav{margin:20px 0}#file{overflow-wrap:anywhere}svg{display:block;width:100%;background:#16222c;border-radius:10px;margin:14px 0}text{fill:#c1d1dc;font:14px system-ui}
+#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px}article{padding:12px;background:#1a2935;border-radius:6px;color:#b5c6d2}strong{display:block;font-size:21px;color:#fafafa}
+#status{font-variant-numeric:tabular-nums;color:#8de3cf}
+</style>
+<header><h1>S1 miss review</h1><div><button id="prev">← Previous</button> <span id="status"></span> <button id="next">Next →</button></div></header>
+<nav><label>Recording<select id="record"></select></label><label>Experiment<select id="reason"></select></label><label>Production<select id="production"></select></label></nav>
+<main><select aria-label="Event" id="event"></select>
+<h2 id="file"></h2><p id="summary"></p>
+<svg viewBox="0 0 1100 408" role="img" aria-label="Three seconds around the checked S1, showing sound evidence and stage predictions"></svg>
+<div id="cards"></div>
+<p>The shaded band spans ±100 ms around the checked S1. Curves show S1 log odds on the decoder grid. An S1 can be emitted only above −2. An experimental S2 near the reference can indicate a swap. Manual S2 timings were excluded.</p>
+<p>Replay tiles show the time difference from the reference for a matched S1. Each replay uses one-to-one matching across the whole recording. The cause filter shows the first successful replay or the remaining evidence category.</p></main>
+<script>
+const [rows,plots] = /*DATA*/;
+const el = id=>document.getElementById(id);
+const keys=['record','reason','production'];
+const menu=el('event');
+function filter(){
+  menu.replaceChildren();
+  rows.forEach((r,i)=>{
+    if(keys.every(k=>!el(k).value || el(k).value===r[k]))
+      menu.add(new Option('#'+(i+1)+'  ·  '+r.s1_sec.toFixed(4)+' s  ·  '+r.reason+'  /  '+r.production,i));
+  });
+  draw();
+}
+for(const k of keys){
+  el(k).add(new Option('All',''));
+  for(const v of [...new Set(rows.map(r=>r[k]))].sort())
+    el(k).add(new Option(v+' ('+rows.filter(r=>r[k]===v).length+')',v));
+  el(k).onchange=filter;
+}
+function move(step){
+  if(menu.selectedIndex+step>=0 && menu.selectedIndex+step<menu.length){menu.selectedIndex+=step;draw()}
+}
+el('prev').onclick=()=>move(-1); el('next').onclick=()=>move(1);menu.onchange=draw;
+document.onkeydown=e=>{if(e.target.tagName!=='SELECT' && ['ArrowLeft','ArrowRight'].includes(e.key))move(e.key==='ArrowLeft'?-1:1)};
+function draw(){
+  el('status').textContent=' '+(menu.selectedIndex+1)+' of '+menu.length+' ';
+  el('prev').disabled=menu.selectedIndex<=0; el('next').disabled=menu.selectedIndex>=menu.length-1;
+  document.querySelector('main').hidden=!menu.length;
+  if(!menu.length){el('status').textContent=' No matches ';return}
+  const r=rows[menu.value], p=plots[menu.value], t=r.s1_sec;
+  el('file').textContent=r.record;el('summary').textContent='Checked S1 at '+t.toFixed(4)+' seconds. '+r.reason+'. Production — '+r.production+'.';
+  const x=a=>625+300*(a-t), y=v=>120-16*v;
+  let s='<rect x="595" y="34" width="60" height="342" fill="#364453"/><path d="M625 34V376" stroke="#fff" stroke-dasharray="2 4"/>';
+  for(let i=-3;i<=3;i++){
+    let a=625+150*i;
+    s+='<path d="M'+a+' 34V376" stroke="#455665" opacity=".6"/><text x="'+(a-12)+'" y="397">'+(i/2)+'s</text>';
+  }
+  for(let v of [-4,-2,0,2,4]){
+    s+='<text x="140" y="'+(y(v)+5)+'">'+v+'</text><path d="M175 '+y(v)+'h900" stroke="'+(v===-2?'#f79073':'#455665')+'" stroke-dasharray="4 4"/>';
+  }
+  s+='<text x="15" y="49">S1 log odds</text>';
+  [['varying','CNN','#80befb'],['s1','CNN + S1','#ffd07d'],['phase','CNN + S1 + phase','#77e1bf']].forEach(([k,label,color],j)=>{
+    let points=p[k+'_curve'].map((v,i)=>x(p.start+.02*i)+','+y(v)).join(' ');
+    s+='<text x="'+(180+j*198)+'" y="23" style="fill:'+color+'">'+label+'</text><polyline fill="none" stroke="'+color+'" stroke-width="2" points="'+points+'"/>';
+  });
+  [['refs','Checked S1'],['phase','Experimental S1'],['phase_second','Experimental S2'],['early','Preliminary S1'],['selected','Selected S1'],['baseline','Production S1']].forEach(([k,label],i)=>{
+    let b=222+i*28;
+    s+='<text x="15" y="'+(b+5)+'">'+label+'</text><path d="M175 '+b+'h900" stroke="#41505d"/>';
+    for(let a of p[k])s+='<circle cx="'+x(a)+'" cy="'+b+'" r="5" fill="'+(i===2?'#e6a566':i===0?'white':'#77e1bf')+'"><title>'+a+' s</title></circle>';
+  });
+  document.querySelector('svg').innerHTML=s;
+  const delta=a=>a===null?'Miss':Math.round((a-t)*1000)+' ms';
+  el('cards').replaceChildren();
+  for(const [label,value] of [['Peak CNN S1',(r.cnn_max*100).toFixed(1)+'%'],['Without phase',delta(r.s1_hit)],['CNN alone',delta(r.varying_hit)],['No continuity',delta(r.free_hit)],['Candidate decoder¹',delta(r.bare_phase_hit)],['Production',delta(r.baseline_hit)]]){
+    const a=document.createElement('article'), b=document.createElement('strong');
+    a.textContent=label;b.textContent=value;a.append(b);el('cards').append(a);
+  }
+}
+filter();
+</script>
+<p>¹ Production’s candidate decoder using the experiment’s blended peak scores, before final correction.</p>
+</html>

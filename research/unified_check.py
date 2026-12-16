@@ -120,7 +120,7 @@ def public(path, detector=detect, variants=MODELS):
     ]
 
 
-def evaluate(stage, workers, *, output=OUT, worker=None):
+def evaluate(stage, workers, *, output=OUT, worker=None, extra_columns=()):
     import csv
 
     if stage == "public":
@@ -138,7 +138,7 @@ def evaluate(stage, workers, *, output=OUT, worker=None):
         (output / (stage + ".csv")).open("w", newline="", encoding="utf8") as f,
     ):
         writer = csv.writer(f)
-        writer.writerow("group record tolerance model tp fn fp flip".split())
+        writer.writerow("group record tolerance model tp fn fp flip".split() + list(extra_columns))
         for i, rows in enumerate(pool.imap_unordered(worker, jobs), 1):
             writer.writerows(rows)
             if i % (250 if stage == "public" else 20) == 0:
@@ -160,13 +160,14 @@ def timeline(first, pairs, raw, env, sr, noise):
     return sounds(data, sr)
 
 
-def manual(job, detector=detect, phase_counts=None):
+def manual_inputs(wav, *, include_first=False):
     from unittest.mock import patch
 
-    wav, ref, fitted = job
     inputs = {}
 
     def capture(raw, env, sr, first, data, **kwargs):
+        if include_first:
+            inputs["first"] = np.asarray(first).copy()
         inputs.update(raw=raw, env=env, sr=sr, probs=kwargs["frame_probs"], spec=kwargs["frame_spectra"])
         return fp.sc.apply_s1_classifier(raw, env, sr, first, data, **kwargs)
 
@@ -174,23 +175,36 @@ def manual(job, detector=detect, phase_counts=None):
         result = fp.run.run_analysis(str(wav), dict(fp.DEFAULT_PARAMS), fp.manual._extract_start_bpm(wav.name))
     if not result.ok:
         raise ValueError(wav)
+    return result, inputs
+
+
+def manual(job, detector=detect, phase_counts=None, *, s1_only=False):
+    result, inputs = manual_inputs(job[0])
     pred = {"baseline": sounds(result.analysis_data, result.sample_rate)}
     noise = result.analysis_data.get("noise_event_segments", [])
     for name, first, pairs in detector(**inputs):
         pred[name] = timeline(first, pairs, inputs["raw"], inputs["env"], inputs["sr"], noise)
+    return manual_counts(job, pred, phase_counts, s1_only=s1_only)
+
+
+def manual_counts(job, pred, phase_counts=None, *, s1_only=False):
+    wav, ref, fitted = job
     refs, windows = fp.references(ref)
-    s2 = np.asarray(fp.circor.s2_centers(fp.manual._load_annotation_states(ref)))
+    if not s1_only:
+        s2 = np.asarray(fp.circor.s2_centers(fp.manual._load_annotation_states(ref)))
     groups = {"manual": None}
     if not fitted:
         groups.update(outside=None, irregular=irregular_windows(refs, windows), tempo=transition_windows(refs, windows))
     rows = []
     for name, (first, second) in pred.items():
         for tol in (100, 60):
-            if phase_counts is not None and not fitted:
+            if not s1_only and phase_counts is not None and not fitted:
                 rows.append(("phase", wav.name, tol, name, *phase_counts(refs, s2, first, second, tol / 1000)))
             for group, regions in groups.items():
                 counts = fp.counts(refs, first, second, windows, True, tol / 1000, regions=regions)
                 rows.append((group, wav.name, tol, name, *counts))
+            if s1_only:
+                continue
             counts = fp.counts(s2, second, first, windows, True, tol / 1000)
             rows.append(("manual_s2", wav.name, tol, name, *counts))
             if not fitted:

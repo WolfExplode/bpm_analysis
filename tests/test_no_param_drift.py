@@ -23,7 +23,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _offending_sites():
-    keys = set(config.DEFAULT_PARAMS)
+    keys = set(config.DEFAULT_PARAMS) | config._SHARED.keys() | config._DERIVED.keys()
     hits = []
     for path in glob.glob(os.path.join(_ROOT, "**", "*.py"), recursive=True):
         rel = os.path.relpath(path, _ROOT).replace(os.sep, "/")

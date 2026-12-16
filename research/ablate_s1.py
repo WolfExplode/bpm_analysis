@@ -12,7 +12,8 @@ from unittest.mock import patch
 from .cache_s1_study import CACHE, DEFAULT_PARAMS, run
 from .local_s1 import MODELS, adaptive_features
 from .fit_ablation import unified_features, context_features
-from pcg.engine import sound_classifier as sc, frame_model as fm, correction
+from pcg.engine import sound_classifier as sc, correction
+from .legacy_delay import timing_only, with_delay
 import numpy as np
 
 VARIANTS = (
@@ -165,6 +166,8 @@ def variants(path, names):
         with ExitStack() as stack:
             stack.enter_context(patch.object(sc, "classify_sounds", classify))
             stack.enter_context(patch.object(sc, "_combine_phase_scores", combine))
+            if name not in ("no_timing", "naive_simple") and not name.endswith("_simple"):
+                stack.enter_context(patch.object(sc, "recording_evidence", with_delay))
             if (single and not name.endswith("_adjust")) or name in (
                 "no_adapt",
                 "no_adjust",
@@ -175,8 +178,6 @@ def variants(path, names):
                 "raw_phase",
             ):
                 stack.enter_context(patch.object(sc, "recording_evidence", lambda *args: 0.0))
-            if name in ("no_timing", "naive_simple") or name.endswith("_simple"):
-                stack.enter_context(patch.object(fm, "_s2_support", lambda *args: 0.0))
             if name == "no_templates":
                 stack.enter_context(patch.object(sc, "recording_evidence", timing_only))
             if name == "no_decode":
@@ -213,15 +214,6 @@ def variants(path, names):
             ]
         results[name] = timelines[key]
     return [path.parent.name, path.stem, results]
-
-
-def timing_only(times, features, probabilities):
-    first = fm.find_peaks(probabilities[:, 1], height=0.8, distance=20)[0]
-    second = fm.find_peaks(probabilities[:, 2], height=0.7, distance=20)[0]
-    if min(len(first), len(second)) < 5:
-        return 0.0
-    frames = np.clip(np.rint(times * fm.FRAME_RATE).astype(int), 0, len(features) - 1)
-    return fm._s2_support(frames, first, second, probabilities)
 
 
 def paths(screen):

@@ -34,7 +34,7 @@ def test_decoder_shares_frame_evidence_across_both_models(monkeypatch):
     np.testing.assert_allclose(scores, [0.5, -0.5] * 3)
 
 
-def test_recording_templates_and_learned_delay():
+def test_recording_templates_ignore_following_s2_delay():
     first = np.arange(20, 620, 100)
     features = np.zeros((700, 2))
     probs = np.zeros((700, 3))
@@ -49,16 +49,15 @@ def test_recording_templates_and_learned_delay():
     scores = recording_evidence(times, features, probs)
     assert scores[0] > 0 > scores[1]
     # The last two candidates sound identical. Only the first precedes S2 by 250 ms.
-    assert scores[2] > scores[3]
+    assert scores[2] == scores[3]
     assert np.max(np.abs(scores)) <= 1
 
 
-def test_variable_tempo_disables_global_delay_template():
+def test_identical_spectra_give_no_recording_evidence():
     first = np.array([20, 120, 220, 280, 340, 400])
     probs = np.zeros((500, 3))
     probs[first, 1] = 1
     probs[first + 25, 2] = 1
-    # Identical spectra leave timing as the only possible source of evidence.
     scores = recording_evidence(first / 100, np.ones((500, 2)), probs)
     np.testing.assert_array_equal(scores, 0)
 
@@ -94,6 +93,23 @@ def test_rhythm_recovers_weak_beat_skips_extra_sound_and_restarts_after_gap():
     scores = np.array([3, 3, 0.2, -0.4, 3, 3, 3, 3])
     selected = sound_classifier._decode_cycles(times, scores)
     np.testing.assert_array_equal(times[selected], [0, 0.5, 1, 1.5, 2, 5, 5.5])
+
+
+def test_restart_excludes_exact_boundary_and_resets_rr_after_it():
+    # A duration penalty can defeat a link, but cannot affect a fresh start.
+    def expensive(intervals):
+        return np.full_like(intervals, 10)
+
+    scores = np.array([2.0, 2.0])
+    decode = sound_classifier._decode_cycles
+    np.testing.assert_array_equal(decode(np.array([0, 1.6]), scores, interval_cost=expensive), [True, False])
+    later = np.nextafter(1.6, np.inf)
+    np.testing.assert_array_equal(decode(np.array([0, later]), scores, interval_cost=expensive), [True, True])
+
+
+def test_decoder_preserves_empty_path_on_zero_reward_ties():
+    times = np.array([0, 0.5, 1, 3])
+    np.testing.assert_array_equal(sound_classifier._decode_cycles(times, -np.ones(4)), np.zeros(4, dtype=bool))
 
 
 def test_rapid_unpaired_cycles_leave_room_for_diastole():
