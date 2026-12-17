@@ -50,9 +50,9 @@ All engines are scored on the **exact same post-seed events** (from event #3 onw
 | `steelman_75ms` (±50 + ±25 ms) | 2 S1 + 2 S2 | 55.68% | 48.25% | 55.72% | — | — |
 | `steelman_150ms` (±100 + ±50 ms) | 2 S1 + 2 S2 | 58.15% | 51.31% | 58.22% | — | — |
 | `steelman_150ms_energy` (+0.35 RMS weight) | 2 S1 + 2 S2 | 75.86% | 73.34% | 75.95% | 78.39% | 65.81% |
-| **Causal Oracle ±35 ms** *(theoretical ceiling)* | 2 S1 + 2 S2 | **47.52%** | 37.37% | 47.54% | 49.54% | 39.46% |
-| **Causal Oracle ±35 ms, fixed $T_0$** | 2 S1 + 2 S2 | **43.17%** | 32.39% | 43.19% | — | — |
-| **Causal Oracle ±100 ms** *(perfect detector)* | 2 S1 + 2 S2 | **83.65%** | 83.34% | 83.34% | 85.87% | 74.83% |
+| Coasting oracle ±35 ms *(holds prediction on a miss)* | 2 S1 + 2 S2 | 47.52% | 37.37% | 47.54% | 49.54% | 39.46% |
+| Coasting oracle ±35 ms, fixed $T_0$ | 2 S1 + 2 S2 | 43.17% | 32.39% | 43.19% | — | — |
+| Coasting oracle ±100 ms | 2 S1 + 2 S2 | 83.65% | 83.34% | 83.34% | 85.87% | 74.83% |
 
 ### 2. CirCor DigiScope v1.0.3 (862 held-out subjects & all 3,162 recordings)
 
@@ -67,12 +67,12 @@ All engines are scored on the **exact same post-seed events** (from event #3 onw
 | `ablation_no_mks` (no ±7.5 ms MKS) | 2 S1 + 2 S2 | 52.33% | 39.86% | 51.09% | — | — |
 | `steelman_150ms` (±100 + ±50 ms) | 2 S1 + 2 S2 | 53.44% | 42.44% | 52.63% | — | — |
 | `steelman_150ms_energy` (+0.35 RMS weight) | 2 S1 + 2 S2 | 73.56% | 70.23% | 72.65% | 73.23% | 71.48% |
-| **Causal Oracle ±35 ms** *(theoretical ceiling)* | 2 S1 + 2 S2 | **53.69%** | 42.13% | **52.49%** | 52.06% | 52.99% |
-| **Causal Oracle ±100 ms** *(perfect detector)* | 2 S1 + 2 S2 | **87.02%** | 86.60% | **85.07%** | 84.77% | 86.58% |
+| Coasting oracle ±35 ms *(holds prediction on a miss)* | 2 S1 + 2 S2 | 53.69% | 42.13% | 52.49% | 52.06% | 52.99% |
+| Coasting oracle ±100 ms | 2 S1 + 2 S2 | 87.02% | 86.60% | 85.07% | 84.77% | 86.58% |
 
 ### 3. Consumer PCG `inputs/` (105 human-annotated recordings, Difficulty 1–5 + Impossible)
 
-*Note: Native's frame/S1 models were trained on a subset (~53 recordings) of `inputs/`, so native's in-corpus score is optimistic here; PhysioNet 2016 and CirCor held-out (Tables 1–2) are completely out-of-subject evaluations. Even so, the causal oracle bounds on `inputs/` depend only on ground-truth beat timing.*
+*Note: Native's frame/S1 models were trained on a subset (~53 recordings) of `inputs/`, so native's in-corpus score is optimistic here; PhysioNet 2016 and CirCor held-out (Tables 1–2) are completely out-of-subject evaluations. The oracle rows depend only on ground-truth beat timing.*
 
 | Method | Seeds? | Onset+Offset ±100 ms F1 | Center ±60 ms F1 | Center ±100 ms F1 | Diff 1 (18) | Diff 4 (27) | Diff 5 (10) | Impossible (6) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -80,13 +80,17 @@ All engines are scored on the **exact same post-seed events** (from event #3 onw
 | `huo_faithful` (Table 2: ±25 + ±10 ms) | 2 S1 + 2 S2 | 40.68% | 26.34% | 40.91% | 43.14% | 36.77% | 36.29% | 37.81% |
 | `huo_literal` | 2 S1 + 2 S2 | 38.78% | 23.01% | 38.81% | — | — | — | — |
 | `steelman_150ms_energy` (+0.35 RMS weight) | 2 S1 + 2 S2 | 51.57% | 46.86% | 51.68% | 55.99% | 50.79% | 49.50% | 52.59% |
-| **Causal Oracle ±35 ms** *(theoretical ceiling)* | 2 S1 + 2 S2 | **49.17%** | 37.99% | **49.18%** | 49.02% | 47.64% | 44.31% | 36.26% |
-| **Causal Oracle ±100 ms** *(perfect detector)* | 2 S1 + 2 S2 | **80.74%** | 80.68% | **80.68%** | 87.30% | 76.44% | 74.72% | 76.82% |
+| Coasting oracle ±35 ms *(holds prediction on a miss)* | 2 S1 + 2 S2 | 49.17% | 37.99% | 49.18% | 49.02% | 47.64% | 44.31% | 36.26% |
+| Coasting oracle ±100 ms | 2 S1 + 2 S2 | 80.74% | 80.68% | 80.68% | 87.30% | 76.44% | 74.72% | 76.82% |
 
-## Why Huo 2026's Published Claims Cannot Be Reproduced
+## Why Huo 2026's Published Claims Were Not Reproduced
 
-1. **Implementation-independent proof — waveform-extremum causal oracle ceiling:**
-   To rule out any bug in our correlation filter, Kalman filter, or MKS detector, we tested a **perfect-detector oracle** on the actual waveform extrema (consistent polarity inside each ground-truth S1 span, zero annotation-quantization jitter) across every PhysioNet 2016 subset (up to 100 files/subset) and 200 CirCor held-out recordings. The oracle always picks the exact ground-truth waveform peak with 0 ms error whenever it lies inside the search window, and we tested **every** causal period predictor (`fixed T_0`, `last RR`, `median-5`, `running mean`, 2-state constant-velocity `Kalman [t, T]`) plus a non-causal cheating `global median T`:
+Our faithful replication reaches 48.65% (PhysioNet 2016) and 51.08% (CirCor) against the published 98.08% and 96.41%. This is a replication failure, not proof that the published numbers are impossible: the paper omits details that could matter (template length, Gaussian width, `T` update, polarity selection), and our tracker scores at the level of the coasting oracle, which suggests it loses lock and does not recover.
+
+1. **Oracle bounds — coasting vs clamping:**
+   `run_causal_oracle` in `benchmark.py` *coasts*: when no ground-truth event lies within the window it emits its own prediction and predicts the next beat from it, so errors accumulate as a random walk. That is a pessimistic policy, not an upper bound. A perfect detector limited to ±W would instead land on the window edge nearest the true event (*clamping*), cutting the error by W each beat and re-acquiring. Clamping oracles at ±35 ms (onset+offset ±100 ms; see *Fidelity audit*) reach **89.78% / 92.56%** on PhysioNet 2016 and **90.36% / 93.34%** on all CirCor (median-5 / last-RR `T`), and **75.76% / 78.97%** with fixed $T_0$. These remain below the published results but are not strict upper bounds either: they reuse the last locked event duration for onset/offset and use simple period predictors.
+
+   The waveform-extremum oracle table below came from code that is not in the repository; its numbers sit in the range of the coasting oracle, so treat them as coasting-policy results, not ceilings:
 
    | Dataset | `\|ΔRR\| > 35 ms` | Fixed $T_0$ (±35 ms) | Last RR (±35 ms) | Med-5 (±35 ms) | CV-Kalman (±35 ms) | Global Med $T$ (±35 ms, non-causal) | Med-5 (±150 ms) | Med-5 (±250 ms) | Huo 2026 Claimed F1 |
    |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -98,14 +102,36 @@ All engines are scored on the **exact same post-seed events** (from event #3 onw
    | `training-f` | 48% | 36.5% | 34.1% | 39.5% | 35.3% | 51.2% | 84.3% | 96.8% | *98.04% / 97.01%* |
    | `CirCor-200` | 35% | 53.6% | 52.0% | 53.5% | 54.9% | 65.2% | 91.8% | 98.7% | *96.41%* |
 
-   Even with a hypothetical **0-error detector**, no causal tracker restricted to Huo 2026's stated ±35 ms search window can exceed ~30–66% F1 on these datasets. On `training-c` (e.g. `c0001`, `c0012` where 78–80% of consecutive RR transitions exceed 35 ms and 30–45% exceed 100 ms), even a ±150 ms perfect oracle only reaches 64.5% — a perfect oracle needs ±250 ms (500 ms wide, overlapping systole/S2) to reach ~95%.
-
-2. **Original annotation-based ceiling (full 6,035 files):**
-   Across all 2,873 PhysioNet 2016 and 3,162 CirCor recordings, **31.4%** of consecutive beat-to-beat RR transitions in PhysioNet 2016 (**94.3%** of recordings) and **32.6%** in CirCor (**87.6%** of recordings) jump by more than 35 ms. Once a single beat falls outside ±35 ms (RSA, arrhythmia, HR acceleration, or CirCor unlabeled gap), the tracker has no global re-acquisition mechanism and drifts off phase for the rest of the recording.
-3. **Direct contradiction with Table 7 ablations:**
-   - Table 7 claims `w/o Kalman prediction` (extrapolating with fixed initial $T_0$) achieves **96.74% F1** on PhysioNet 2016 and **95.17% F1** on CirCor. Even a perfect oracle using fixed $T_0$ inside $\pm 35\text{ ms}$ achieves only **43.17%** and **50.97%**.
-   - Table 7 claims `w/o MKS boundary refinement` (disabling a $\pm 7.5\text{ ms}$ boundary adjustment) reduces F1 by **5.15 percentage points** (`98.08% -> 92.93%`) under a **$\pm 100\text{ ms}$** tolerance. Our faithful ablation shows virtually zero difference at $\pm 100\text{ ms}$ (`48.65%` vs `48.80%`), as mathematically expected.
+2. **Beat-to-beat interval variability (full 6,035 files):**
+   **31.4%** of consecutive RR transitions in PhysioNet 2016 (**94.3%** of recordings) and **32.6%** in CirCor (**87.6%** of recordings) change by more than 35 ms. A beat outside ±35 ms degrades tracking but does not by itself end it: a detector that lands near the window edge re-acquires, as the clamping oracle shows. Where `training-c` changes exceed 100 ms in 30–45% of transitions (e.g. `c0001`, `c0012`), loss of lock is likely for any ±35 ms tracker.
+3. **Table 7 ablations:**
+   - Table 7 claims `w/o Kalman prediction` (fixed initial $T_0$) achieves **96.74% F1** on PhysioNet 2016 and **95.17%** on CirCor, above the **75.76%** and **78.97%** of a fixed-$T_0$ clamping oracle at ±35 ms. This makes the claim implausible but not proven impossible.
+   - Table 7 claims `w/o MKS boundary refinement` (disabling a $\pm 7.5\text{ ms}$ boundary adjustment) reduces F1 by **5.15 percentage points** (`98.08% -> 92.93%`) and raises FP/1000 from 47 to 270 under a **$\pm 100\text{ ms}$** tolerance. MKS moves boundaries by at most ±7.5 ms and does not add or remove detections; our faithful ablation shows virtually zero difference (`48.65%` vs `48.80%`), as expected.
 4. **Amplitude-blind normalized correlation (Eq. 30):**
    Dividing by $\|g_p\|_2$ makes confidence scale-invariant, so low-amplitude diastolic noise or 1-cycle waveform sidelobes ($\sim 33\text{ ms}$ on a 30 Hz S1) routinely exceed $\tau = 0.92$. Widening the search window to $\pm 150\text{ ms}$ without energy weighting barely helps (`58.15%` / `53.44%`), while adding RMS weighting jumps F1 by ~20 points (`75.86%` / `73.56%`) — yet still trails our native engine by >21 points, especially on S2 (`63.89%` vs `96.49%` on PhysioNet 2016) where independent tracking confuses louder S1s for S2.
 5. **Not fully automatic and lacks cardiac-cycle structure:**
    Requiring 2 ground-truth S1s and 2 ground-truth S2s per recording is unusable in real-world automatic segmentation, and independent S1/S2 tracking cannot handle Lone S1 (vanishing S2 at high BPM), exercise/recovery HR ramps, or S1/S2 collision/phase-swap constraints.
+
+## Fidelity audit: can a faithful tracker reach the published numbers?
+
+Run: `python -m references.huo2026.benchmark --groups physionet circor circor_other --models huo_faithful huo_response_peak steelman_150ms_energy oracle_35ms oracle_35ms_clamp oracle_35ms_clamp_last oracle_35ms_clamp_fixed --output outputs/huo2026/scores_v2.csv`. Leading label fragments unusable as seeds (onset at the recording start or shorter than 40 ms, e.g. a 19 ms S2 at t = 0) are dropped for every model (`clean_labels`). Onset+offset ±100 ms F1:
+
+| Method | Seeds? | PhysioNet 2016 | CirCor held-out | CirCor all |
+|---|---:|---:|---:|---:|
+| Native engine | No | 97.21% | 95.39% | 96.02% |
+| Huo 2026 (published) | 2 S1 + 2 S2 | *98.08%* | — | *96.41%* |
+| `huo_faithful` | 2 S1 + 2 S2 | 49.68% | 52.23% | 51.33% |
+| `huo_response_peak` (MOSSE response-peak localisation, 60 ms template half-width) | 2 S1 + 2 S2 | 53.36% | 54.45% | 53.20% |
+| `steelman_150ms_energy` | 2 S1 + 2 S2 | 76.27% | 73.58% | 72.94% |
+| Coasting oracle ±35 ms | 2 S1 + 2 S2 | 48.08% | 53.72% | 52.63% |
+| Clamping oracle ±35 ms, median-5 $T$ | 2 S1 + 2 S2 | 89.78% | 91.12% | 90.36% |
+| Clamping oracle ±35 ms, last-RR $T$ | 2 S1 + 2 S2 | 92.56% | 93.48% | 93.34% |
+| Clamping oracle ±35 ms, fixed $T_0$ | 2 S1 + 2 S2 | 75.76% | 79.68% | 78.97% |
+
+Findings:
+
+- **Failure mode is prediction, not detection.** On a PhysioNet subset, the true reference extremum lay outside ±35 ms of the prediction in ~72% of tracked beats. When it lay inside, the correlation filter landed within 20 ms ~83% of the time; with a perfect prior it lands within 20 ms ~82% of the time. Once outside the window, the detector picks a point inside it, the period estimate follows its own predictions, and the tracker does not re-acquire (e.g. `a0127` S1 keeps $T pprox 1.02$ s while true RR falls to ~0.85 s).
+- **Paper-unspecified settings do not close the gap.** Subset sweeps of Gaussian width (5/10/20 ms), template half-width (40/60 ms), filter regularisation, period mode (`med5`/`last`) and response-peak localisation moved F1 by about ±3 points (≈ 45–55%). Response-peak localisation helps only while the truth is under half an oscillation cycle beyond the window; further out it locks onto sidelobes.
+- **The paper's window is not wider than ours.** Fig. 6 plots candidates for $j = -25{:}1{:}25$ samples (≈ ±12.5 ms at 2 kHz), narrower than Table 2's ±25 ms used here.
+- **Widening the window is not enough.** ±150 ms plus amplitude weighting reaches 76% / 73%; independent S1/S2 trackers then confuse the two sounds.
+- **Conclusion.** With the stated design, a correlation-filter tracker reaches about half the published F1, and an idealised detector that always moves toward the truth reaches ~90–93%. The published 98.08% / 96.41% (and Table 7's 96.74% / 95.17% with fixed $T_0$) were not reproduced and would need tracking behaviour the paper does not describe. This does not prove the numbers were fabricated: undisclosed implementation details could exist.

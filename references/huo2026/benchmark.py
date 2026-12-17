@@ -40,12 +40,19 @@ from .datasets import INPUTS_NATIVE, NATIVE, OUT, load_circor_murmurs, load_phys
 from .huo_tracker import HuoConfig, preprocess_pcg, preset_configs, track_sound  # noqa: E402
 
 PRESETS: Dict[str, HuoConfig] = preset_configs()
-ORACLES: Dict[str, Tuple[float, str]] = {
-    "oracle_35ms": (0.035, "med5"),
-    "oracle_35ms_fixed": (0.035, "fixed"),
-    "oracle_75ms": (0.075, "med5"),
-    "oracle_100ms": (0.100, "med5"),
+ORACLES: Dict[str, Tuple[float, str, bool]] = {
+    # (half-width sec, period mode, clamp): coasting oracles hold their prediction on a miss;
+    # clamping oracles land on the window edge nearest the true event.
+    "oracle_35ms": (0.035, "med5", False),
+    "oracle_35ms_fixed": (0.035, "fixed", False),
+    "oracle_75ms": (0.075, "med5", False),
+    "oracle_100ms": (0.100, "med5", False),
+    "oracle_35ms_clamp": (0.035, "med5", True),
+    "oracle_35ms_clamp_last": (0.035, "last", True),
+    "oracle_35ms_clamp_fixed": (0.035, "fixed", True),
 }
+MIN_EVENT_SEC = 0.04
+EDGE_SEC = 0.005
 ALL_MODELS = [*PRESETS.keys(), *ORACLES.keys()]
 
 
@@ -53,12 +60,14 @@ def run_causal_oracle(
     labels: Sequence[Tuple[float, float]],
     half_width_sec: float,
     period_mode: str = "med5",
+    clamp: bool = False,
 ) -> List[Tuple[float, float]]:
-    """Theoretical upper bound for a PERFECT detector inside +/- half_width_sec.
+    """Perfect detector restricted to +/- half_width_sec around `t_cur + T`.
 
-    Given the exact two seed events, predicts `t_cur + T`, and if ANY ground-truth
-    event center lies inside `[pred - W, pred + W]`, locks onto it with zero error;
-    otherwise emits `pred` with the previous duration.
+    If a ground-truth event center lies inside the window it locks onto it with zero error.
+    Otherwise a coasting oracle (`clamp=False`) emits its prediction and continues from it,
+    which is pessimistic; a clamping oracle (`clamp=True`) lands on the window edge nearest
+    the true event. Neither is a strict upper bound (durations are carried from the last lock).
     """
     if len(labels) < 3:
         return []
@@ -71,7 +80,12 @@ def run_causal_oracle(
     t_end = float(centers[-1]) + 0.15
     preds: List[Tuple[float, float]] = []
     while True:
-        step = t0 if period_mode == "fixed" else float(np.median(rr_hist[-5:]))
+        if period_mode == "fixed":
+            step = t0
+        elif period_mode == "last":
+            step = rr_hist[-1]
+        else:
+            step = float(np.median(rr_hist[-5:]))
         pred = t_cur + step
         if pred > t_end:
             break
@@ -84,10 +98,24 @@ def run_causal_oracle(
                 rr_hist.append(float(np.clip(det - t_cur, 0.25, 2.0)))
             t_cur = det
         else:
-            det = pred
-            t_cur = pred
+            det = float(np.clip(centers[idx], pred - half_width_sec, pred + half_width_sec)) if clamp else pred
+            if clamp and det > t_cur + 0.15:
+                rr_hist.append(float(np.clip(det - t_cur, 0.25, 2.0)))
+            t_cur = det
         preds.append((det - dur / 2.0, det + dur / 2.0))
     return preds
+
+
+def clean_labels(labels: Sequence[Tuple[float, float]]) -> List[Tuple[float, float]]:
+    """Drop leading events truncated at the recording start or shorter than MIN_EVENT_SEC.
+
+    Such fragments (e.g. a 19 ms S2 at t = 0) are unusable as tracker seeds. Only the leading
+    run is dropped, so later events and every model's scored region stay unchanged.
+    """
+    start = 0
+    while start < len(labels) and (labels[start][0] <= EDGE_SEC or labels[start][1] - labels[start][0] < MIN_EVENT_SEC):
+        start += 1
+    return list(labels[start:])
 
 
 def _in_scored_region(center: float, windows: Sequence[Tuple[float, float]], excluded: Sequence[Tuple[float, float]]) -> bool:
@@ -150,7 +178,7 @@ def evaluate_record(row: Dict, models: Sequence[str], subgroup_map: Dict[str, st
     out_rows: List[Tuple] = []
 
     for sound in ("S1", "S2"):
-        labels = [(a, b) for a, b, k in row["spans"] if k == sound]
+        labels = clean_labels([(a, b) for a, b, k in row["spans"] if k == sound])
         if len(labels) < 3:
             continue
         native = [(a, b) for a, b, k in row["native"] if k == sound]
@@ -162,8 +190,8 @@ def evaluate_record(row: Dict, models: Sequence[str], subgroup_map: Dict[str, st
                 pred = native
                 n_events = len(native)
             elif model in ORACLES:
-                w_sec, pmode = ORACLES[model]
-                pred = run_causal_oracle(labels, w_sec, pmode)
+                w_sec, pmode, clamp = ORACLES[model]
+                pred = run_causal_oracle(labels, w_sec, pmode, clamp)
                 n_events = len(pred)
             else:
                 events = track_sound(sig, labels[:2], PRESETS[model])

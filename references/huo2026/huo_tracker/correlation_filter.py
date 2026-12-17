@@ -135,7 +135,7 @@ class AdaptiveCorrelationFilter:
         best_loc_conf = float(loc_scores[best_loc])
 
         if best_loc_conf >= self.cfg.confidence_tau or ext_r <= 0:
-            return float(loc_lo + best_loc), best_loc_conf, False
+            return float(self._localize(signal, loc_lo + best_loc)), best_loc_conf, False
 
         # Confidence below tau: expand into extended search regions on both sides (Section 2(2)-(3))
         full_lo = max(0, center - (local_r + ext_r))
@@ -155,7 +155,18 @@ class AdaptiveCorrelationFilter:
                 best_conf = float(s_scores[idx])
                 best_pos = side_lo + idx
 
-        return float(best_pos), best_conf, True
+        return float(self._localize(signal, best_pos)), best_conf, True
+
+    def _localize(self, signal: np.ndarray, pos: int) -> int:
+        """Optionally shift the chosen candidate by its response-peak displacement (standard MOSSE)."""
+        if self.cfg.localize != "response_peak":
+            return pos
+        seg = self._extract_segment(signal, pos)
+        resp = irfft(rfft(seg, n=self.nfft) * self.kernel, n=self.nfft)[: self.length]
+        limit = round(self.cfg.peak_shift_max_ms * FS_HZ / 1000.0)
+        lo, hi = self.half - limit, self.half + limit + 1
+        shift = int(np.argmax(resp[lo:hi])) + lo - self.half
+        return int(np.clip(pos + shift, 0, len(signal) - 1))
 
     def update(self, signal: np.ndarray, ref_sample: float) -> None:
         """Online recursive filter update (Eqs. 26-28)."""

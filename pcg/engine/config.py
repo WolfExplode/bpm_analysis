@@ -39,6 +39,11 @@ MODEL_PARAMS = {
     "s1_frame_candidate_threshold": 0.36,  # Frame-model P(S1) at which a beat with no envelope candidate becomes one (1 = off).
     "s1_frame_evidence_weight": 1.0,  # Multiple of the frame model's S1 log odds added to each candidate's classifier score.
     "s1_frame_evidence_clip": 1.0,  # Limit on the frame model's S1 log odds before weighting, so the rhythm cost can still outvote it.
+    "s2_template_refine": False,  # Re-pick each cycle's S2 by similarity to the recording's median S2 envelope shape.
+    "s2_template_fill": False,  # Also give S2-less cycles the best candidate that resembles the template.
+    "s2_template_half_sec": 0.09,  # Half-width of the envelope window compared with the template.
+    "s2_template_min_similarity": 0.65,  # Correlation a candidate needs with the S2 template.
+    "s2_template_margin": 0.25,  # Similarity advantage a candidate needs over the current S2 to replace it.
 }
 
 # Pass 3 consults these only if the learned classifier did not supply the phase.

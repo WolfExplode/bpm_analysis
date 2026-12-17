@@ -42,6 +42,9 @@ class HuoConfig:
         energy_weight:       Optional steelman amplitude weighting (0.0 = pure paper Eq. 30).
         min_period_sec:      Physiological lower clamp on inter-cycle period T.
         max_period_sec:      Physiological upper clamp on inter-cycle period T.
+        localize:            "candidate" (paper: best-confidence shift is the measurement) or
+                             "response_peak" (standard MOSSE: add the response-peak displacement).
+        peak_shift_max_ms:   Largest response-peak displacement accepted with "response_peak".
     """
 
     # Table 2 hyperparameters
@@ -68,6 +71,8 @@ class HuoConfig:
     energy_weight: float = 0.0
     min_period_sec: float = 0.25
     max_period_sec: float = 2.00
+    localize: str = "candidate"
+    peak_shift_max_ms: float = 30.0
 
     # Numerical variance floors (in samples^2 at 2 kHz)
     q_ref_floor: float = 400.0
@@ -106,6 +111,10 @@ def preset_configs() -> dict[str, HuoConfig]:
             period_mode="last",
             min_update_conf=-1.0,
             gaussian_sigma_ms=10.0,
+        ),
+        # Faithful windows + standard MOSSE response-peak localisation and a longer template
+        "huo_response_peak": HuoConfig(
+            localize="response_peak", template_half_ms=60.0, peak_shift_max_ms=50.0
         ),
         # Faithful with cosine similarity (Eq. 30 literal) instead of Pearson
         "huo_cosine": HuoConfig(similarity="cosine"),

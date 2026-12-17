@@ -10,8 +10,8 @@ from research.sensitivity import variants, summarize
 def test_screen_covers_original_detection_and_model_settings():
     base = {**config.DEFAULT_PARAMS, **config._LEGACY_DEFAULTS}
     cases = list(variants(base))
-    assert len(cases) == len(set(cases)) == 209
-    assert len({k for k, _ in cases}) == 108
+    assert len(cases) == len(set(cases)) == 217
+    assert len({k for k, _ in cases}) == 113
     assert all(v != base[k] for k, v in cases)
     assert config.TUNING_PARAMS.keys() <= {k for k, _ in cases}
     assert config.FALLBACK_PARAMS.keys() <= {k for k, _ in cases}

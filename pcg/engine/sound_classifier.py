@@ -268,10 +268,77 @@ def refine_s1_candidates(raw_peaks, envelope, sample_rate, first_sounds, pairs, 
     return selected, new_pairs, peaks, expit(scores)
 
 
+def _shapes(envelope, positions, half):
+    """Zero-mean, unit-norm envelope windows of 2*half+1 samples; NaN rows near the edges."""
+    out = np.full((len(positions), 2 * half + 1), np.nan)
+    for row, pos in enumerate(positions):
+        if half <= pos < len(envelope) - half:
+            w = np.asarray(envelope[pos - half:pos + half + 1], dtype=float)
+            w = w - w.mean()
+            norm = np.linalg.norm(w)
+            if norm > 0:
+                out[row] = w / norm
+    return out
+
+
+def refine_s2_by_template(selected, pairs, candidates, envelope, sample_rate, *, half_sec=0.09,
+                          min_similarity=0.65, margin=0.25, fill=False, min_templates=6):
+    """Re-pick each cycle's S2 by similarity to this recording's typical S2 envelope shape.
+
+    The template is the median shape of the current S2s, so it follows the recording's own
+    S2 morphology. A cycle's S2 moves to another candidate in the systolic window only if that
+    candidate resembles the template (>= min_similarity) and beats the current S2 by margin.
+    With fill, a cycle without an S2 gains the best candidate that passes min_similarity.
+    S1s never change. Returns the new (s1, s2) pairs.
+    """
+    if len(pairs) < min_templates:
+        return pairs
+    half = round(half_sec * sample_rate)
+    current = dict(pairs)
+    s2s = np.asarray(list(current.values()), dtype=np.intp)
+    shapes = _shapes(envelope, s2s, half)
+    shapes = shapes[~np.isnan(shapes).any(axis=1)]
+    if len(shapes) < min_templates:
+        return pairs
+    template = np.median(shapes, axis=0)
+    norm = np.linalg.norm(template)
+    if norm == 0:
+        return pairs
+    template /= norm
+    candidates = np.setdiff1d(np.asarray(candidates, dtype=np.intp), np.asarray(selected, dtype=np.intp))
+    out = []
+    for i, start in enumerate(selected):
+        end = selected[i + 1] if i + 1 < len(selected) else len(envelope)
+        lo, hi = np.searchsorted(candidates, [start + 0.065 * sample_rate, min(end, start + 0.45 * sample_rate)])
+        options = candidates[lo:hi]
+        old = current.get(int(start))
+        if not len(options):
+            if old is not None:
+                out.append((int(start), int(old)))
+            continue
+        sims = _shapes(envelope, options, half) @ template
+        best = int(np.nanargmax(sims)) if not np.isnan(sims).all() else -1
+        if old is None:
+            if fill and best >= 0 and sims[best] >= min_similarity:
+                out.append((int(start), int(options[best])))
+            continue
+        old_sim = float(_shapes(envelope, [old], half)[0] @ template)
+        if best >= 0 and sims[best] >= min_similarity and (
+                np.isnan(old_sim) or sims[best] > old_sim + margin):
+            out.append((int(start), int(options[best])))
+        else:
+            out.append((int(start), int(old)))
+    return out
+
+
 def apply_s1_classifier(raw_peaks, envelope, sample_rate, first_sounds, analysis_data, frame_probs=None,
                         candidate_threshold=1.0, evidence_weight=0.0, evidence_clip=np.inf,
-                        frame_spectra=None):
-    """Update Pass 2 peak markers, scores and cycle seeds from the same decision."""
+                        frame_spectra=None, s2_template=None):
+    """Update Pass 2 peak markers, scores and cycle seeds from the same decision.
+
+    s2_template, when a dict of refine_s2_by_template keyword arguments, re-picks S2s by
+    similarity to the recording's own S2 template.
+    """
     refined = refine_s1_candidates(
         raw_peaks, envelope, sample_rate, first_sounds, analysis_data.get("s1_s2_pairs") or [],
         frame_probs, candidate_threshold, evidence_weight, evidence_clip, frame_spectra,
@@ -279,6 +346,8 @@ def apply_s1_classifier(raw_peaks, envelope, sample_rate, first_sounds, analysis
     if refined is None:
         return first_sounds
     selected, pairs, peaks, probabilities = refined
+    if s2_template is not None:
+        pairs = refine_s2_by_template(selected, pairs, peaks, envelope, sample_rate, **s2_template)
     kinds = {int(idx): PeakType.LONE_S1_VALIDATED for idx in selected}
     for s1, s2 in pairs:
         kinds[s1] = PeakType.S1_PAIRED

@@ -214,3 +214,42 @@ def test_presets_construct_cleanly():
     assert "huo_faithful" in presets
     assert "ablation_no_kalman" in presets
     assert "steelman_150ms" in presets
+
+
+def test_response_peak_recovers_target_beyond_search_window():
+    beats = [0.5, 1.3, 2.1]
+    sig = _synth_pcg(beats, 3.0, noise_std=0.01)
+    cfg = HuoConfig(localize="response_peak", local_search_ms=2.0, extension_ms=0.0)
+    flt = AdaptiveCorrelationFilter(sig, [0.5 * FS_HZ, 1.3 * FS_HZ], cfg)
+    # Truth is 8 ms beyond the +/-2 ms window (under half a 42 Hz cycle); the response peak
+    # points back to it. Beyond half a cycle it can lock onto a sidelobe instead.
+    ref, _, _ = flt.search(sig, 2.110 * FS_HZ)
+    assert abs(ref / FS_HZ - 2.1) <= 0.001
+
+
+# ---------------------------------------------------------------------------
+# benchmark.py oracles and label cleaning
+# ---------------------------------------------------------------------------
+
+
+def test_clamping_oracle_reacquires_after_rate_change():
+    from references.huo2026.benchmark import run_causal_oracle
+
+    # RR steps from 1.00 s to 0.95 s: the first post-seed event is 50 ms outside +/-35 ms.
+    centers = [0.5, 1.5] + [1.5 + 0.95 * i for i in range(1, 12)]
+    labels = [(c - 0.05, c + 0.05) for c in centers]
+    coast = run_causal_oracle(labels, 0.035, "last", clamp=False)
+    clamp = run_causal_oracle(labels, 0.035, "last", clamp=True)
+
+    def hits(preds):
+        return sum(any(abs((a + b) / 2 - c) <= 0.001 for a, b in preds) for c in centers[2:])
+
+    assert hits(clamp) > hits(coast)
+    assert hits(clamp) >= len(centers) - 6
+
+
+def test_clean_labels_drops_leading_fragments_only():
+    from references.huo2026.benchmark import clean_labels
+
+    labels = [(0.0, 0.019), (0.84, 0.96), (1.74, 1.75), (2.64, 2.72)]
+    assert clean_labels(labels) == labels[1:]

@@ -387,6 +387,12 @@ def run_analysis(
             candidate_threshold=float(param(params, "s1_frame_candidate_threshold")),
             evidence_weight=float(param(params, "s1_frame_evidence_weight")),
             evidence_clip=float(param(params, "s1_frame_evidence_clip")),
+            s2_template=dict(
+                fill=bool(param(params, "s2_template_fill")),
+                half_sec=float(param(params, "s2_template_half_sec")),
+                min_similarity=float(param(params, "s2_template_min_similarity")),
+                margin=float(param(params, "s2_template_margin")),
+            ) if param(params, "s2_template_refine") else None,
         )
         if frame_probs is not None:
             for column, name, role in ((1, "Frame model S1 probability", ROLE_S1),
