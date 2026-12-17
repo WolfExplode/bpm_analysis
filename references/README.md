@@ -32,4 +32,19 @@ with `--root` for comparisons. The original MATLAB release is local only, under
 `springer2015/Logistic Regression-HSMM-based Heart Sound Segmentation/`.
 Conversion and training scripts can overwrite model files.
 
+## Huo 2026
+
+The [Python implementation](huo2026/huo_tracker/) reproduces the online
+prediction–detection–update temporal tracker from Huo et al. (2026),
+*Biomed. Phys. Eng. Express* 12 055038. See the [algorithm notes and verification audit](huo2026/notes.md).
+
+| Task | Entry point in `huo2026/` |
+| --- | --- |
+| Build cached ground-truth + native timelines | `python -m references.huo2026.datasets --public --inputs` |
+| Run paired PhysioNet 2016 + CirCor benchmark | `python -m references.huo2026.benchmark --groups physionet circor circor_other` |
+| Run paired consumer `inputs/` benchmark | `python -m references.huo2026.benchmark --inputs` |
+| Run module unit tests | `python -m pytest references/huo2026/test_huo_modules.py` |
+
+Requires only core dependencies (`numpy`, `scipy`, `soundfile`).
+
 For native evaluation, see the [benchmark guide](../benchmarking/README.md).

@@ -47,8 +47,10 @@ Their results do not establish a ranking against the paired table.
 - [Online temporal tracking (2026)](https://iopscience.iop.org/article/10.1088/2057-1976/aea57f/meta)
   reports 96.41% F1. It predicts separate S1 and S2 search regions with a
   Kalman filter, updates waveform templates and refines boundaries. This is
-  the most relevant next comparison. The abstract does not establish matching
-  tolerance, subject split or aggregation.
+  a candidate for a boundary benchmark. Pages 11–12 specify ±100 ms onset
+  and offset evaluation, 872 reported CirCor recordings and two supplied
+  events of each type per recording. Our center scores cannot be ranked
+  against that result. See the [method audit](kalman-events.md#comparison-with-huo-et-al).
 - [Unsupervised change detection (2025)](https://pubmed.ncbi.nlm.nih.gov/39864331/)
   reports 94.3% mean detection F1 on CirCor. Mean scores can weight short
   recordings differently from pooled counts.
