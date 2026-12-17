@@ -49,6 +49,11 @@ def replay(job, *, previous=None):
         same.extend(np.array_equal(a, b) for a, b in zip(original, pred))
         predictions[name] = pred
         results.append((group, wav.name, name, *same))
+    return results, score(job, d, predictions)
+
+
+def score(job, d, predictions):
+    group, wav, ref, fitted = job
     if group == "manual":
         rows = uc.manual_counts((wav, ref, fitted), predictions, s1_only=True)
     else:
@@ -68,7 +73,7 @@ def replay(job, *, previous=None):
             np.testing.assert_array_equal(d["labels"], cache.circor.s1_centers(spans))
             second = np.asarray(cache.circor.s2_centers(spans))
             rows.extend(s2.circor_counts(Path(wav.name + ".npz"), d["labels"], second, d["windows"], predictions))
-    return results, rows
+    return rows
 
 
 def report(output=OUT):
@@ -114,6 +119,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--previous-defaults", type=Path, help="JSON snapshot before sharing parameters")
+    parser.add_argument("--output", type=Path, help="Directory for checks and scores. Its name also identifies the report.")
     args = parser.parse_args()
     worker = replay
     output = OUT
@@ -124,6 +130,7 @@ if __name__ == "__main__":
                 raise ValueError(f"Changed default for {key}")
         output = Path("outputs/shared-params")
         worker = partial(replay, previous=previous)
+    output = args.output or output
     output.mkdir(exist_ok=True, parents=True)
     fitted = {p.stem for p in uc.manual_training()}
     jobs = [

@@ -21,6 +21,8 @@ differ even when the detector makes identical predictions.
 | Local timing and frame evidence | `local_s1`, `local_s1_groups`, `frame_prior` | [Local evidence](reports/local-s1.md), [frame prior](reports/frame-prior.md) |
 | Rhythm changes | `transition`, `short_cycles` | [Transitions](reports/transition.md), [short cycles](reports/short-cycles.md) |
 | Unified classifier | `unified_check`, `unified_phase`, `unified_s2`, `unified_partial` | [S1](reports/unified-check.md), [phase](reports/unified-phase.md), [S2 placement](reports/unified-s2.md), [CirCor-only S2 training](reports/unified-partial.md) |
+| Preprocessing and peak extraction | `front_end` | [Frozen-model tuning and full benchmark](reports/front-end.md) |
+| Parameter sensitivity | `sensitivity`, `preliminary` | [Sensitivity, interactions and configuration benchmark](reports/sensitivity.md) |
 | Shared parameters | `preliminary --previous-defaults` | [Shared defaults and replay](reports/shared-params.md) |
 | Preliminary classifier | `preliminary` | [Pairing and lone S1 scoring](reports/preliminary.md) |
 | Decoder simplification | `decoder_check` | [Exact timeline comparison](reports/decoder-check.md) |

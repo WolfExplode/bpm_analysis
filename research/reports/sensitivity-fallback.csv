@@ -1,0 +1,8 @@
+key,value,seed,s1,s2,local_s1_60,local_s1_60_abs,public_s1_60,public_s1_60_abs,circor_s2_60,circor_s2_60_abs,local_s1_100,local_s1_100_abs,public_s1_100,public_s1_100_abs,circor_s2_100,circor_s2_100_abs
+pass3_global_phase_bpm_ceiling,100.0,0,36,40,9,15,37,61,18,34,9,15,31,61,16,34
+pass3_global_phase_bpm_ceiling,150.0,0,10,12,4,14,5,23,5,9,4,14,7,25,7,9
+pass3_interval_phase_relabel,False,0,65,72,189,249,44,128,22,60,185,249,38,128,20,60
+pass3_phase_skip_penalty,0.32,0,35,35,45,251,4,102,4,46,45,251,10,102,8,46
+pass3_phase_skip_penalty,0.48,0,26,26,16,16,14,22,11,11,16,16,14,22,11,11
+pass3_phase_stick_margin,0.4,0,10,10,-93,123,-3,3,0,0,-93,123,-3,3,0,0
+pass3_phase_stick_margin,0.6,0,6,6,15,15,6,6,3,3,15,15,6,6,3,3

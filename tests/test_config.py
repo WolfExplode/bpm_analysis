@@ -99,3 +99,19 @@ def test_parameter_groups_are_disjoint_and_reloadable():
     assert sum(map(len, groups)) == len(config.DEFAULT_PARAMS)
     assert {key: value for group in groups for key, value in group.items()} == config.DEFAULT_PARAMS
     assert current_config_params() == config.DEFAULT_PARAMS
+
+
+def test_tuning_groups_are_disjoint_and_complete():
+    groups = config.TUNING_PARAMS, config.ADVANCED_PARAMS, config.FALLBACK_PARAMS, config.METRIC_PARAMS
+    assert sum(map(len, groups)) == len(config.ALGORITHM_PARAMS)
+    assert {k: v for group in groups for k, v in group.items()} == config.ALGORITHM_PARAMS
+
+
+def test_retired_defaults_and_explicit_legacy_overrides(caplog):
+    old = config._LEGACY_DEFAULTS
+    assert old.keys().isdisjoint(config.DEFAULT_PARAMS)
+    config.validate_params(old)
+    assert not caplog.records
+    for key, value in old.items():
+        assert config.param(config.DEFAULT_PARAMS, key) == value
+        assert config.param({key: 0}, key) == 0

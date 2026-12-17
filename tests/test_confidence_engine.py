@@ -142,3 +142,11 @@ def test_contractility_confidence_stays_in_unit_interval():
     for s1, s2 in [(0.0, 1.0), (1.0, 0.0), (5.0, 5.0), (100.0, 0.001)]:
         conf, _ = ce.adjust_confidence_with_contractility(0.9, s1, s2, bpm=120, params=PARAMS)
         assert 0.0 <= conf <= 1.0
+
+
+def test_legacy_reference_bpm_can_be_expressed_as_duration_at_60():
+    legacy = dict(PARAMS, s1_s2_expected_weissler_ref_bpm=80, s1_s2_expected_weissler_ref_et_ms=300)
+    at_60 = 300 + 20 * PARAMS["s1_s2_expected_weissler_slope_ms_per_bpm"]
+    current = dict(PARAMS, s1_s2_expected_weissler_ref_et_ms=at_60)
+    for bpm in (40, 60, 80, 150, 240):
+        assert ce.pairing_intervals(bpm, current) == pytest.approx(ce.pairing_intervals(bpm, legacy))

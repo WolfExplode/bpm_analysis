@@ -1222,8 +1222,6 @@ def run_pass3_correction(
       pass3_noise_unreliable_windows_samples (when noise_event_segments exist).
       When pass3_enable_noise_repair: labels in HF windows may be cleared and rebuilt.
       pass3_calculate_large_gaps: collect optional gap diagnostics for HTML.
-      pass3_calculate_noisy_regions: HTML noise strip prefers pass3_noise_unreliable_windows_samples
-      when set (see plotting).
     """
     if "peak_classifications" not in analysis_data or analysis_data["peak_classifications"] is None:
         analysis_data["peak_classifications"] = {}

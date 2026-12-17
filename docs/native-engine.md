@@ -20,6 +20,38 @@ The [engine defaults](../pcg/engine/config.py) control all three passes.
    S2s inside the selected cycles. If there are too few candidates or the
    decoder selects fewer than two S1s, the heuristic decisions stand.
 
+## Where to start tuning
+
+The first block in [config.py](../pcg/engine/config.py), `TUNING_PARAMS`,
+groups 17 controls by what you observe. The [sensitivity study](../research/reports/sensitivity.md)
+records the effect of changing each one. Start with one change at a time.
+
+| Observation | Check first |
+|---|---|
+| Raw peaks merge or split | Envelope smoothing and minimum peak spacing |
+| Too many small peaks or missing quiet ones | Peak prominence quantile |
+| Peaks consistently fall off center | Peak refinement window and sound maximum |
+| Too few anchor pairs or too many lone S1s | Pass 1 pairing threshold, then pairing and lone S1 thresholds |
+| S2 consistently early or late | Expected duration at 60 BPM and its slope |
+| Repairs spread outside noisy sections | Gate amplitude, merge gap and padding |
+
+Edit the source block for a persistent default. For an experiment, pass
+a full copy such as `dict(DEFAULT_PARAMS, envelope_smooth_window_ms=35)`.
+The dictionaries are combined at load time. Editing the tuning dictionary
+in memory later will leave the merged defaults unchanged. `FALLBACK_PARAMS`
+affect phase decisions only when the learned classifier did not assign phase.
+The full settings and engine changes can mark older saved analyses stale.
+
+## Candidate extraction defaults
+
+The dynamic height floor uses the 30th percentile of local envelope troughs
+(`noise_floor_quantile`). This is separate from the prominence needed for
+raw peaks. For S1s missing from the envelope candidates, the frozen frame
+model now needs a probability of at least 0.36 to propose an additional
+candidate (`s1_frame_candidate_threshold`). The phase classifier and decoder
+still evaluate that candidate. See the [paired benchmark](../research/reports/front-end.md)
+for the tradeoffs and earlier values.
+
 ## Shared tuning controls
 
 Start with a fresh copy of [DEFAULT_PARAMS](../pcg/engine/config.py).

@@ -5,21 +5,65 @@ when checking whether an analysis is still current.
 """
 import logging
 
+# Start here for routine detection tuning. See research/reports/sensitivity.md.
+# These are merged into the complete configuration saved with each analysis.
+TUNING_PARAMS = {
+    # Signal and candidate extraction
+    "preprocess_bandpass_low_hz": 30.0,  # Raising this can attenuate S1.
+    "inverse_band_taper_high_hz": 600.0,  # Start of the HF passband for noise subtraction.
+    "envelope_smooth_window_ms": 40,
+    "min_peak_distance_sec": 0.1,
+    "peak_prominence_quantile": 0.50,  # Higher values reject more envelope peaks.
+    "peak_refine_window_ms": 150,  # Width of the peak centering window.
+
+    # Preliminary S1 decisions
+    "pass1_pairing_confidence_threshold": 0.7,  # Anchor pairs for the BPM prior.
+    "pairing_confidence_threshold": 0.50,
+    "lone_s1_confidence_threshold": 0.50,
+    "interval_zero_crossing_fraction": 0.2,  # Allowed relative timing error before a pair is penalized.
+
+    # Expected S1-to-S2 interval and state boundaries
+    "s1_s2_expected_weissler_ref_et_ms": 320,  # Nominal interval at 60 BPM.
+    "s1_s2_expected_weissler_slope_ms_per_bpm": 1.26,  # Milliseconds shorter per additional BPM.
+    "sound_nominal_sec": 0.080,
+    "sound_max_sec": 0.120,  # Also sets the edge search window for each sound.
+
+    # HF noise repair
+    "noise_segment_gate_min_amplitude": 0.03,
+    "noise_segment_merge_gap_ms": 500.0,
+    "noise_segment_expand_ms": 100.0,
+}
+
 MODEL_PARAMS = {
     "enable_s1_classifier": True,  # Refine native S1 anchors using sound shape and local rhythm.
-    "s1_frame_candidate_threshold": 0.3,  # Frame-model P(S1) at which a beat with no envelope candidate becomes one (1 = off).
+    "s1_frame_candidate_threshold": 0.36,  # Frame-model P(S1) at which a beat with no envelope candidate becomes one (1 = off).
     "s1_frame_evidence_weight": 1.0,  # Multiple of the frame model's S1 log odds added to each candidate's classifier score.
     "s1_frame_evidence_clip": 1.0,  # Limit on the frame model's S1 log odds before weighting, so the rhythm cost can still outvote it.
 }
 
-ALGORITHM_PARAMS = {
+# Pass 3 consults these only if the learned classifier did not supply the phase.
+FALLBACK_PARAMS = {
+    "pass3_global_phase_bpm_ceiling": 125.0,
+    "pass3_interval_phase_relabel": True,
+    "pass3_phase_skip_penalty": 0.4,  # Cost of dropping a sound.
+    "pass3_phase_stick_margin": 0.5,  # Reward for keeping the preliminary label.
+}
+
+METRIC_PARAMS = {
+    "hrv_window_size_beats": 40,             # Sliding window size (in beats) for HRV calculation.
+    "hrv_step_size_beats": 5,                # How many beats the HRV window moves in each step.
+    "enable_hrv_frequency_domain": True,     # If True, compute Lomb-Scargle LF/HF and optional global VLF/LF/HF.
+    "hrv_global_min_duration_sec": 300.0,    # Only compute global spectrum when recording duration >= this (5 min).
+    "contractility_average_window_sec": 1.0, # Time to average S1/S2 contractility (the contractility trace): long-term (contractility vs BPM), short-term (S1 vs inhale/exhale)
+}
+
+ADVANCED_PARAMS = {
     # Preprocessing and envelope extraction
     "analysis_start_sec": 0.0,    # Discard this many seconds from the start of the recording before any processing (e.g. skip a noisy lead-in). 0 = use the full file.
 
     # Main preprocessing: target sample rate and bandpass (single wide band before envelope); typical PCG range for S1/S2.
     "preprocess_target_sample_rate": 600,   # Resample to this Hz for analysis; lower = faster, less detail.
     "preprocess_force_gc": False,           # Force a full gc.collect() after freeing HF buffers. Off: ~28% faster in batch; on only for memory-tight single-file runs.
-    "preprocess_bandpass_low_hz": 30.0,     # increasing this reduces the amplitude of S1.
     "preprocess_bandpass_high_hz": 290.0,
     "preprocess_bandpass_order": 2,       # Butterworth order; higher order not yet validated for this pipeline.
 
@@ -33,59 +77,41 @@ ALGORITHM_PARAMS = {
     # Skip hum detection/notch when duration exceeds this (minutes). Saves cost on very long files; set None to always attempt hum removal when enabled.
     "hum_removal_skip_if_longer_than_min": 30.0,
 
-    "envelope_smooth_window_ms": 40,      # Rolling window (ms) for smoothing Hilbert envelope after abs(analytic). Matches common PCG practice (e.g. 50 ms).
-
     # Inverse-band (HF noise envelope): load + FIR taper + Hilbert at this Hz, then resample to preprocess_target_sample_rate.
     # Much faster / lower RAM than full native (~44.1 kHz) on long files. Must exceed ~2× the HF taper top; clamped in code.
     # Set to None or 0 to load at the file's native sample rate (slowest, highest CPU/RAM).
     "inverse_band_working_sample_rate": 4000,
     # FIR magnitude taper for the HF-only path: stopband below low_hz, ramp low_hz→high_hz, passband above high_hz (linear firls).
     "inverse_band_taper_low_hz": 300.0,
-    "inverse_band_taper_high_hz": 600.0,
 
     # HF noise strip (inverse-band envelope): gate + merge / min-duration / pad.
-    # Higher noise_segment_gate_quantile or noise_segment_gate_min_amplitude → fewer samples exceed the gate → fewer noisy regions (noise strip + pass3_noise_unreliable_windows when pass3_calculate_noisy_regions).
+    # Higher noise_segment_gate_quantile or noise_segment_gate_min_amplitude → fewer samples exceed the gate → fewer noisy regions.
     "noise_segment_gate_quantile": 0.90,    # File-local quantile of HF envelope; only at/above this level can count as noisy (was 0.85 hardcoded).
-    "noise_segment_gate_min_amplitude": 0.03,  # Absolute floor on envelope; raise with quantile to be stricter (was 0.02 hardcoded).
-    "noise_segment_merge_gap_ms": 500.0,    # Merge if gap < this before expand_ms and again after (expanded time).
     "noise_segment_min_duration_ms": 20.0,  # Drop shorter noisy blips after merge.
-    "noise_segment_expand_ms": 100.0,       # Pad each segment start/end by this (quantile gate tends to clip early/late).
     # If merged+expanded HF-noise intervals cover more than this fraction of the file, discard all segments (unreliable gate: clipping, overload, low Nyquist).
     "noise_segment_max_coverage": 0.40,
 
     # Peak and trough detection
-    "min_peak_distance_sec": 0.1,        # I Adjusted This✔ Minimum time allowed between any two raw peaks.
-    "peak_prominence_quantile": 0.50,    # Min prominence = this quantile of envelope. Higher reduces false peaks (e.g. Hilbert ripple).
     "trough_prominence_quantile": 0.3,   # How much a dip must stand out to be considered a 'trough'.
 
-    # Peak position refinement: shift each raw peak to super-Gaussian-weighted center-of-mass (~100 ms window).
-    "peak_refine_window_ms": 150,        # Window (ms) around each peak for CoM; ~100 ms covers typical S1 extent.
+    # Peak position refinement within peak_refine_window_ms.
     "peak_refine_max_shift_ms": 40,      # Cap shift so noisy envelope cannot pull peak more than this (ms).
     "peak_refine_super_gaussian_n": 5,   # Super-Gaussian exponent (flat top); higher = more flat top.
 
     # Dynamic noise floor
-    "noise_floor_quantile": 0.25,        # Quantile of troughs used to calculate the noise floor. lower = more sensitive to noise.
+    "noise_floor_quantile": 0.30,        # Rolling trough quantile used to estimate the candidate height floor.
     "noise_window_sec": 2.5,               # I Adjusted This✔ Rolling window in seconds. smaller means more sensitive to noise.
     "trough_rejection_multiplier": 6.0, # I Adjusted This✔ A trough N-times higher than the draft noise floor is rejected.
 
     # Pairing and confidence
-    "pairing_confidence_threshold": 0.50,      # Confidence score required to classify two peaks as an S1→S2 (systole) pair.
-    "pass1_pairing_confidence_threshold": 0.7, # Pass 1 only: min S1→S2 (systole) pairing confidence for anchor beats (overrides pairing_confidence_threshold for that run).
     "s1_s2_interval_cap_sec": 0.4,             # The absolute maximum time (seconds) allowed between S1 and S2.
     "min_s1_s2_interval_sec": 0.10,            # Absolute minimum (100ms)
     "min_s1_s2_interval_rr_fraction": 0.23,    # Or 23% of total RR interval
-    # Diastole (S2→next S1) plausibility bounds — used by calculate_bpm_intervals and Pass 3 correction.
+    # Relative minimum for gap diagnostics and absolute floor for Pass 3.
     "min_diastole_nominal_frac": 0.35,         # Diastole can be this fraction of its nominal before flagged as too short. Lower → more tolerant of compressed diastoles (conservative). Higher → flag earlier (aggressive).
-    "max_diastole_nominal_frac": 2.0,          # Diastole longer than this × nominal → considered a gap (used by dropout detection). Lower → flag gaps earlier.
     "min_diastole_sec": 0.08,                  # Absolute floor (seconds) for diastole regardless of BPM. Prevents near-zero diastoles at very high heart rates.
-    # Both sounds share duration bounds. The maximum also sets the edge search window.
+    # Both sounds share duration bounds.
     "sound_min_sec": 0.030,
-    "sound_nominal_sec": 0.080,
-    "sound_max_sec": 0.120,
-    # BPM-dependent expected systole (S1→S2) (Weissler: https://www.desmos.com/calculator/ebqshptip0)
-    "s1_s2_expected_weissler_ref_et_ms": 320, # Reference ejection time (ms) at ref_bpm.
-    "s1_s2_expected_weissler_ref_bpm": 60,    # BPM at which ref_et_ms is defined.
-    "s1_s2_expected_weissler_slope_ms_per_bpm": 1.26,  # ET decrease (ms) per BPM.
     "noise_prominence_threshold": 0.35,   # Peaks below this ratio are "suspect noise"
     "enable_lookahead_skipping": True,    # Enable/disable lookahead skipping
 
@@ -121,7 +147,6 @@ ALGORITHM_PARAMS = {
     # Linear boost from 0 at expected±zero_crossing to max at expected; linear penalty outside that band.
     "interval_v_penalty_max": 0.75,              # Max penalty (multiplicative) at ramp ends.
     "interval_v_boost_max": 0.6,                # Max boost at expected: confidence *= (1 + boost). 0 at zero-crossing boundaries.
-    "interval_zero_crossing_fraction": 0.2,      # Fraction of expected where effect crosses zero: boost zone [expected*(1±this)].
     "interval_v_short_ramp_end_fraction": 0.4,  # Left: below this fraction of expected → hard reject; ramp from here up to left zero-crossing.
     "interval_v_long_ramp_end_fraction": 2.0,   # Right: ramp from right zero-crossing to this × expected → full penalty.
     "interval_v_long_reject_fraction": 2.5,     # Right: above this × expected → hard reject.
@@ -135,38 +160,21 @@ ALGORITHM_PARAMS = {
     "bpm_belief_max_change_per_beat": 3.0,  # Speed limiter: max BPM shift allowed per beat (scaled by interval length).
 
     # Lone S1 Gradient Confidence Engine
-    "lone_s1_confidence_threshold": 0.50, # Final combined score needed to be accepted as a Lone S1.
     "lone_s1_rhythm_share": 0.65,  # Rhythm share in [0, 1]. Amplitude receives the remainder.
     # k consecutive noise raw peaks before current + span ≈ (k+1)×RR → score span/(k+1) vs RR.
     "lone_s1_missed_beat_tolerance_frac": 0.22,  # |span − m×RR| / (m×RR) must be ≤ this (m = k+1).
     "lone_s1_forward_s1_vs_s2_min_ratio": 1.69,  # Forward check: current peak must be at least this × the next peak's amplitude to be treated as S1 rather than S2. Tuned empirically.
 
-    # Pass 3 noise repair and phase decisions
-    "pass3_calculate_noisy_regions": True,  # HF strip: prefer pass3 windows from noise_event_segments. Sensitivity is noise_segment_gate_quantile / noise_segment_gate_min_amplitude (not this flag alone).
+    # Pass 3 noise repair
     # If enabled and HF-noise windows exist: clear state labels inside those spans and rebuild the full S1→systole→S2→diastole sequence.
     "pass3_enable_noise_repair": True,
-
-    # The timing lens uses this ceiling to decide when gap durations are informative.
-    "pass3_global_phase_bpm_ceiling": 125.0,
-    "pass3_interval_phase_relabel": True,
-    "pass3_phase_skip_penalty": 0.4,  # Cost to leave a detected sound off the chain (noise).
-    # Incumbent stickiness: reward keeping Pass 2's S1/S2 label, so timing must
-    # out-score this margin to *flip* a sound (the doc's "boost confidence that
-    # S1/S2 switched" inequality). 0 = blanket re-decode (old behaviour); higher =
-    # only flip on strong timing disagreement, protecting breathing/RSA recordings
-    # where gap durations wobble without a real swap.
-    "pass3_phase_stick_margin": 0.5,
 
     # State boundaries
     "pass3_state_edge_alpha": 0.03,             # Transient edge threshold as a fraction of weighted peak height (lower → wider S1/S2 regions).
     "pass3_state_edge_n_exp": 4.0,              # Super-Gaussian exponent for edge weighting (higher → harder cap at window edge). Keep ≤ peak_refine_super_gaussian_n.
 
-    # BPM, interval and HRV metrics
+    # BPM and interval estimation
     "output_smoothing_window_sec": 3,        # Time window (seconds) for smoothing the final BPM curve for display (Gaussian σ ≈ window/3; lower = less smoothing).
-    "hrv_window_size_beats": 40,             # Sliding window size (in beats) for HRV calculation.
-    "hrv_step_size_beats": 5,                # How many beats the HRV window moves in each step.
-    "enable_hrv_frequency_domain": True,     # If True, compute Lomb-Scargle LF/HF and optional global VLF/LF/HF.
-    "hrv_global_min_duration_sec": 300.0,    # Only compute global spectrum when recording duration >= this (5 min).
     "pass1_bpm_outlier_window_sec": 10.0,   # Half-window (seconds) for pass 1 BPM outlier removal: keep point if within median ± k*MAD in [t-window, t+window].
     "pass1_bpm_outlier_mad_k": 2.5,         # Number of MADs. Lower = more aggressive outlier removal.
     "pass1_bpm_global_outlier_mad_k": 5.0,    # After local pass: global median ± k*MAD. Higher = less sensitive. Set <= 0 to disable this pass.
@@ -178,8 +186,9 @@ ALGORITHM_PARAMS = {
     # Hard clamps (seconds) on measured interval durations before MAD/outliers — very wide defaults = conservative (only insane values dropped).
     "phase_duration_clamp_min_sec": 0.02,  # Systole and diastole share the same outlier limits.
     "phase_duration_clamp_max_sec": 3.0,
-    "contractility_average_window_sec": 1.0, # Time to average S1/S2 contractility (the contractility trace): long-term (contractility vs BPM), short-term (S1 vs inhale/exhale)
 }
+
+ALGORITHM_PARAMS = {**TUNING_PARAMS, **ADVANCED_PARAMS, **FALLBACK_PARAMS, **METRIC_PARAMS}
 
 DIAGNOSTIC_PARAMS = {
     # Large-gap overlays
@@ -205,6 +214,11 @@ DEFAULT_PARAMS = {**MODEL_PARAMS, **ALGORITHM_PARAMS, **DIAGNOSTIC_PARAMS}
 
 # The engine reads these per-use names so older saved values and explicit
 # overrides still take precedence. New configurations store only shared controls.
+_LEGACY_DEFAULTS = {
+    "pass3_calculate_noisy_regions": True,  # No active reader.
+    "max_diastole_nominal_frac": 2.0,  # Only used to return the historical diastole_max field.
+    "s1_s2_expected_weissler_ref_bpm": 60,  # Fixed pivot. Changing it duplicates a change in ref_et_ms.
+}
 _SHARED = {
     "contractility_expected_use_history": "use_pair_history",
     "s1_s2_expected_use_history": "use_pair_history",
@@ -232,6 +246,8 @@ def param(params: dict, key: str):
     if key in _DERIVED:
         return _DERIVED[key](params)
     key = _SHARED.get(key, key)
+    if key in _LEGACY_DEFAULTS:
+        return _LEGACY_DEFAULTS[key]
     return params.get(key, DEFAULT_PARAMS[key])
 
 
@@ -246,7 +262,7 @@ def validate_params(params: dict) -> None:
     their hardcoded defaults in params.get("key", default) calls.
     Called at the start of run_analysis.
     """
-    known = set(DEFAULT_PARAMS) | _SHARED.keys() | _DERIVED.keys()
+    known = set(DEFAULT_PARAMS) | _LEGACY_DEFAULTS.keys() | _SHARED.keys() | _DERIVED.keys()
     new_unknown = set(params) - known - _warned_unknown_param_keys
     for key in sorted(new_unknown):
         logging.warning("Unknown param key %r — not in DEFAULT_PARAMS (typo or stale key?)", key)
